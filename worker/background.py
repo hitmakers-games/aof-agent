@@ -27,7 +27,8 @@ def process(item):
 Complete it with shell and trusted tools. Shared identity and requirements follow.
 Use git tools for authenticated operations, including checkout first. You may discover
 repositories as needed; keep this task in its own workspace. For aof-agent/aof-infra,
-admins work on master, pulling before every push. Never force-push. No PRs.
+admins work on master, pulling before every push. Never force-push. When a PR is requested, use a task branch, push it,
+then call git create_pr and report the returned link.
 Use bounded relevant checks; avoid loops of self-review. Preserve other work and data.
 Call work.progress with a short description when entering a meaningful stage, so the
 team can see what you are doing. Do not send Telegram updates unless subscribed.

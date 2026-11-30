@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from coding import git
+from repositories.github_app import AccessError
 from developer.git_tools import Repositories, validate_checkout
 
 
@@ -51,6 +52,41 @@ class GitToolsTest(unittest.TestCase):
                             for call in run.call_args_list))
         operations=[call.args[0][0] for call in run.call_args_list]
         self.assertLess(operations.index('pull'),operations.index('push'))
+
+    def test_pr_uses_published_head_and_recovers_after_lost_response(self):
+        branch='fix/review'
+        git.run(['switch','-c',branch],self.repo)
+        actual_run=git.run
+        head=git.run(['rev-parse','HEAD'],self.repo)
+        remote_head='outdated'
+        def local_run(args,*positional,**kwargs):
+            if args[0]=='ls-remote':
+                return remote_head+'\trefs/heads/'+branch
+            return actual_run(args,*positional,**kwargs)
+
+        app=self.tools.app
+        pr={'html_url':'https://github.com/hitmakers-games/aof-agent/pull/1'}
+        title='Fix review handling'
+        args={'repository':'aof-agent','title':title,'deployment_reviewed':True}
+        with patch('developer.git_tools.git.run',side_effect=local_run):
+            with self.assertRaisesRegex(ValueError,'Push'):
+                self.tools.execute('create_pr',**args)
+            app.request.assert_not_called()
+            remote_head=head
+            app.request.side_effect=[[],pr,[pr]]
+            first=self.tools.execute('create_pr',**args)
+            again=self.tools.execute('create_pr',**args)
+            self.assertTrue(first['pull_request_created'])
+            self.assertFalse(again['pull_request_created'])
+            self.assertEqual(first['pull_request_url'],again['pull_request_url'])
+            lookup,create,retry=app.request.call_args_list
+            self.assertEqual(lookup,retry)
+            self.assertIn('head=hitmakers-games%3Afix%2Freview&base=master',lookup.args[0])
+            self.assertEqual(create.args[2],{'head':branch,'base':'master','title':title})
+            app.token.assert_called_with('aof-agent',permissions={'pull_requests':'write'})
+
+            app.request.side_effect=[[],AccessError('response lost'),[pr]]
+            self.assertEqual(self.tools.execute('create_pr',**args),again)
 
     def test_remote_redirection_and_executable_settings_are_blocked(self):
         for key,value in [('url.https://example.invalid/.insteadOf','https://github.com/'),

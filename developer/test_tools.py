@@ -1,8 +1,10 @@
 """Checks for conversation privacy and repeated external writes."""
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
+from developer.server import Developer
 from developer.effects import once
 from developer.kubernetes import Kubernetes, clean
 from gateway import access
@@ -60,6 +62,25 @@ class ToolsTest(unittest.TestCase):
         second = read(self.db, 10, -20, limit=1, before_message_id=first['next_before_message_id'])
         self.assertEqual(first['messages'][0]['text'], 'two')
         self.assertEqual(second['messages'][0]['text'], 'one')
+
+    def test_pr_action_uses_repository_publishing_roles(self):
+        service = Developer.__new__(Developer)
+        service.db = self.db
+        service.root = Path(self.directory.name)
+        service.repositories = Mock(root=service.root)
+        service.repositories.execute.return_value = {'pull_request_url': 'https://example.invalid/pull/1'}
+        service.actor = 11
+        args = {'action': 'create_pr', 'repository': 'aof-agent', 'title': 'Fix replies'}
+        with self.assertRaisesRegex(ValueError, 'admin access'):
+            service.call('git', args)
+        service.repositories.execute.assert_not_called()
+        args['repository'] = 'aof-front'
+        self.assertEqual(service.call('git', args), service.repositories.execute.return_value)
+        with self.db:
+            access.grant(self.db, 10, 11, 'viewer')
+        with self.assertRaisesRegex(ValueError, 'operator access'):
+            service.call('git', args)
+        service.repositories.execute.assert_called_once_with(**args)
 
     def test_retry_returns_saved_jira_result(self):
         calls = []

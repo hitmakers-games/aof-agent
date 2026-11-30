@@ -2,12 +2,13 @@
 import json
 from pathlib import Path
 import re
+from urllib.parse import urlencode
 from urllib.request import build_opener, ProxyHandler
 
 from coding.config import BASES
 from coding import git
 from coding.publish import SECRET
-from repositories.github_app import GitHubApp,NoRedirects
+from repositories.github_app import AccessError,GitHubApp,NoRedirects
 from worker.run import TaskError
 
 
@@ -44,7 +45,7 @@ class Repositories:
         self.app=GitHubApp()
         self.app.opener=build_opener(ProxyHandler({}),NoRedirects())
 
-    def execute(self,action,repository=None,message=None,deployment_reviewed=False,branch=None):
+    def execute(self,action,repository=None,message=None,deployment_reviewed=False,branch=None,title=None):
         if action=='list':
             return {'repositories':[{'name':name,'base':base,'path':str(self.root/name)} for name,base in BASES.items()]}
         if repository not in BASES:
@@ -115,7 +116,43 @@ class Repositories:
                 raise ValueError('Inspect workflow triggers first, then set deployment_reviewed=true if publishing this working branch is authorized. Production deployments still need explicit authorization.')
             git.run(['push',remote,'HEAD:refs/heads/'+branch],path,self.app.token(repository,permissions={'contents':'write'}))
             return {'branch':branch,'commit_url':f'https://github.com/hitmakers-games/{repository}/commit/'+git.run(['rev-parse','HEAD'],path),'pull_request_created':False}
+        if action=='create_pr':
+            base=BASES[repository]
+            if branch==base:
+                raise ValueError('Check out and push a task branch before opening a pull request.')
+            if not title or not title.strip() or len(title)>200:
+                raise ValueError('Supply a short pull request title.')
+            if not deployment_reviewed:
+                raise ValueError('Review pull request workflow triggers before setting deployment_reviewed=true.')
+            head=git.run(['rev-parse','HEAD'],path)
+            published=git.run(['ls-remote','--heads',remote,'refs/heads/'+branch],token=self.app.token(repository))
+            if published.split() != [head,'refs/heads/'+branch]:
+                raise ValueError('Push the current branch commit before opening its pull request.')
+            return self.open_pr(repository,branch,base,title.strip())
         raise ValueError('Unknown Git action')
+
+    def open_pr(self,repository,branch,base,title):
+        endpoint=f'/repos/hitmakers-games/{repository}/pulls'
+        query=urlencode({'state':'open','head':'hitmakers-games:'+branch,'base':base,'per_page':1})
+        try:
+            token=self.app.token(repository,permissions={'pull_requests':'write'})
+        except AccessError as error:
+            raise ValueError(f'{error} Check the App installation has Pull requests write access to {repository}.') from None
+        try:
+            existing=self.app.request(endpoint+'?'+query,token)
+            if existing:
+                return {'pull_request_url':existing[0]['html_url'],'pull_request_created':False}
+            try:
+                created=self.app.request(endpoint,token,{'head':branch,'base':base,'title':title})
+            except AccessError:
+                # A concurrent caller or a POST with a lost response may have opened it.
+                existing=self.app.request(endpoint+'?'+query,token)
+                if existing:
+                    return {'pull_request_url':existing[0]['html_url'],'pull_request_created':False}
+                raise
+            return {'pull_request_url':created['html_url'],'pull_request_created':True}
+        except AccessError as error:
+            raise ValueError(str(error)) from None
 
     def pull(self,path,remote,branch,repository):
         token=self.app.token(repository)
