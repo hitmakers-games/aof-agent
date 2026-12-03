@@ -33,6 +33,17 @@ class GitToolsTest(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
+    def test_installed_repository_uses_its_default_branch(self):
+        self.tools.app.repositories.return_value = [
+            {'name': name, 'default_branch': 'main', 'owner': {'login': owner}}
+            for name, owner in [('new-repo', 'hitmakers-games'), ('unrelated', 'elsewhere'),
+                                ('aof-front', 'hitmakers-games')]]
+        listed = self.tools.execute('list')['repositories']
+        self.assertEqual({r['name']: r['base'] for r in listed},
+                         {'new-repo': 'main', 'aof-front': 'develop'})
+        with self.assertRaisesRegex(ValueError, 'Checkout this repository'):
+            self.tools.execute('create_pr', repository='new-repo')
+
     def test_native_branch_tracking_change_can_commit_and_push(self):
         git.run(['switch','-c','fix/group-bot-replies'],self.repo)
         git.run(['config','branch.fix/group-bot-replies.remote','origin'],self.repo)

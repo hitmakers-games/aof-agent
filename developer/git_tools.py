@@ -45,10 +45,17 @@ class Repositories:
         self.app=GitHubApp()
         self.app.opener=build_opener(ProxyHandler({}),NoRedirects())
 
+    def installed_bases(self):
+        return {repo['name']: BASES.get(repo['name'], repo['default_branch'])
+                for repo in self.app.repositories()
+                if repo['owner']['login'].lower() == 'hitmakers-games'
+                and not repo.get('archived') and not repo.get('disabled')}
+
     def execute(self,action,repository=None,message=None,deployment_reviewed=False,branch=None,title=None):
         if action=='list':
-            return {'repositories':[{'name':name,'base':base,'path':str(self.root/name)} for name,base in BASES.items()]}
-        if repository not in BASES:
+            return {'repositories':[{'name':name,'base':base,'path':str(self.root/name)} for name,base in self.installed_bases().items()]}
+        base = BASES.get(repository) or self.installed_bases().get(repository)
+        if not base:
             raise ValueError('Select a repository from the list.')
         path=self.root/repository
         record=json.loads(self.records.read_text()) if self.records.exists() else {}
@@ -58,12 +65,12 @@ class Repositories:
         branch=branch or ('master' if repository in direct else 'agent/'+self.root.name)
         git.run(['check-ref-format','--branch',branch])
         if action=='checkout' and not path.exists():
+            requested_branch=branch
             token=self.app.token(repository)
-            git.run(['clone','--single-branch','--branch',BASES[repository],'--',remote,str(path)],token=token)
-            if branch!=BASES[repository]:git.run(['checkout','-b',branch],path)
+            git.run(['clone','--single-branch','--branch',base,'--',remote,str(path)],token=token)
             git.run(['config','user.name','aof-agent[bot]'],path)
             git.run(['config','user.email','aof-agent[bot]@users.noreply.github.com'],path)
-            record[repository]={'branch':branch}
+            record[repository]={'branch':base}
             self.records.write_text(json.dumps(record))
         if path.is_symlink() or not path.is_dir() or repository not in record:
             raise ValueError('Checkout this repository first.')
@@ -75,7 +82,7 @@ class Repositories:
         if action=='checkout' and requested_branch and requested_branch!=saved['branch']:
             if git.changes(path):
                 raise ValueError('Commit or finish the current changes before switching task branches; files were preserved.')
-            git.run(['fetch','origin',BASES[repository]],path,self.app.token(repository))
+            git.run(['fetch','origin',base],path,self.app.token(repository))
             local=git.run(['branch','--list',requested_branch],path)
             if local:
                 git.run(['checkout',requested_branch],path)
@@ -84,7 +91,7 @@ class Repositories:
                 if remote_branch:
                     git.run(['fetch','origin',requested_branch],path,self.app.token(repository))
                     git.run(['checkout','-b',requested_branch,'FETCH_HEAD'],path)
-                else:git.run(['checkout','-b',requested_branch,'origin/'+BASES[repository]],path)
+                else:git.run(['checkout','-b',requested_branch,'origin/'+base],path)
             saved['branch']=requested_branch
             self.records.write_text(json.dumps(record))
         branch=saved['branch']
@@ -95,8 +102,8 @@ class Repositories:
         if action=='diff':return {'diff':git.run(['diff','HEAD'],path)[:48000]}
         if action=='log':return {'log':git.run(['log','-10','--oneline'],path)}
         if action=='fetch':
-            git.run(['fetch','origin',BASES[repository]],path,self.app.token(repository))
-            return {'fetched':BASES[repository]}
+            git.run(['fetch','origin',base],path,self.app.token(repository))
+            return {'fetched':base}
         if action=='commit':
             if not message or len(message)>200:raise ValueError('Supply a short commit message.')
             names=git.changes(path)
@@ -117,7 +124,6 @@ class Repositories:
             git.run(['push',remote,'HEAD:refs/heads/'+branch],path,self.app.token(repository,permissions={'contents':'write'}))
             return {'branch':branch,'commit_url':f'https://github.com/hitmakers-games/{repository}/commit/'+git.run(['rev-parse','HEAD'],path),'pull_request_created':False}
         if action=='create_pr':
-            base=BASES[repository]
             if branch==base:
                 raise ValueError('Check out and push a task branch before opening a pull request.')
             if not title or not title.strip() or len(title)>200:
