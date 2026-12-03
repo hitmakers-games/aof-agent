@@ -1,4 +1,6 @@
 """Regression checks for credential boundaries and preserving existing work."""
+from io import BytesIO
+from urllib.error import HTTPError
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +47,18 @@ class RepositoryTests(unittest.TestCase):
         app.request = Mock(return_value={"token": "synthetic-token"})
         self.assertEqual(app.token("aof-back"), "synthetic-token")
         self.assertEqual(app.request.call_args.args[2], {"permissions": {"contents": "read"}, "repositories": ["aof-back"]})
+
+    def test_pr_validation_reports_github_reason_without_credentials(self):
+        app = object.__new__(GitHubApp)
+        app.opener = Mock()
+        response = BytesIO(b'{"errors":[{"message":"No commits between base and head"},'
+                           b'{"field":"head","code":"invalid"},{"message":"Bearer synthetic-token"}]}')
+        app.opener.open.side_effect = HTTPError('https://api.github.com', 422, '', {}, response)
+        with self.assertRaises(AccessError) as caught:
+            app.request('/repos/hitmakers-games/aof-front/pulls', 'synthetic-token', {'head': 'test'})
+        self.assertIn('No commits between base and head', str(caught.exception))
+        self.assertIn('head invalid', str(caught.exception))
+        self.assertNotIn('synthetic-token', str(caught.exception))
 
     def test_wrong_installation_is_rejected(self):
         app = object.__new__(GitHubApp)

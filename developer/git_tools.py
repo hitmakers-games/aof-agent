@@ -141,7 +141,7 @@ class Repositories:
         endpoint=f'/repos/hitmakers-games/{repository}/pulls'
         query=urlencode({'state':'open','head':'hitmakers-games:'+branch,'base':base,'per_page':1})
         try:
-            token=self.app.token(repository,permissions={'pull_requests':'write'})
+            token=self.app.token(repository,permissions={'pull_requests':'write','contents':'read'})
         except AccessError as error:
             raise ValueError(f'{error} Check the App installation has Pull requests write access to {repository}.') from None
         try:

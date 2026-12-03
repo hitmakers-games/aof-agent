@@ -94,7 +94,7 @@ class GitToolsTest(unittest.TestCase):
             self.assertEqual(lookup,retry)
             self.assertIn('head=hitmakers-games%3Afix%2Freview&base=master',lookup.args[0])
             self.assertEqual(create.args[2],{'head':branch,'base':'master','title':title})
-            app.token.assert_called_with('aof-agent',permissions={'pull_requests':'write'})
+            app.token.assert_called_with('aof-agent',permissions={'pull_requests':'write','contents':'read'})
 
             app.request.side_effect=[[],AccessError('response lost'),[pr]]
             self.assertEqual(self.tools.execute('create_pr',**args),again)

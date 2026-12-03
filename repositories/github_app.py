@@ -58,6 +58,21 @@ class GitHubApp:
                 raise AccessError("GitHub response exceeded the metadata limit.")
             return json.loads(result)
         except HTTPError as error:
+            if error.code == 422 and path.endswith('/pulls') and body is not None:
+                from gateway.redaction import redact
+                try:
+                    payload = json.loads(error.read(8192))
+                    details = payload.get('errors') or [payload.get('message')]
+                except (ValueError, AttributeError):
+                    details = []
+                messages = []
+                for item in details if isinstance(details, list) else []:
+                    if isinstance(item, dict):
+                        item = item.get('message') or ' '.join(str(item.get(k, '')) for k in ('field', 'code')).strip()
+                    if isinstance(item, str) and item:
+                        messages.append(redact(' '.join(item.replace(token, '[redacted]').split()))[:240])
+                if messages:
+                    raise AccessError('GitHub rejected the PR (HTTP 422): ' + '; '.join(messages[:4])) from None
             raise AccessError(f"GitHub API rejected access (HTTP {error.code}); credentials omitted.") from None
         except (OSError, URLError, ValueError):
             raise AccessError("GitHub metadata request failed; credentials omitted.") from None
