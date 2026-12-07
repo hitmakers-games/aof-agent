@@ -57,6 +57,12 @@ class AccessTests(unittest.TestCase):
                 self.dispatch(command,789)
         self.assertEqual(access.role(self.db,789),'developer')
 
+    def test_users_lists_current_grants_only(self):
+        self.dispatch('/revoke 456')
+        self.assertEqual(self.dispatch('/users').splitlines(), ['123: admin', '789: developer'])
+        self.dispatch('/grant 456 viewer')
+        self.assertEqual(self.dispatch('/users').splitlines(), ['123: admin', '456: viewer', '789: developer'])
+
     def test_original_owner_cannot_be_revoked_or_demoted(self):
         with self.assertRaises(ValueError):
             self.dispatch('/grant 789 admin',123)

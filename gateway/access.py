@@ -108,8 +108,8 @@ def command(db, actor, head, argument):
     require(db, actor, 'admin')
     if head == '/users':
         ensure_owner(db)
-        rows = db.execute('SELECT user_id,role,active FROM members ORDER BY user_id').fetchall()
-        return '\n'.join(f"{uid}: {'developer' if name == 'operator' else name}" + ('' if active else ' (revoked)') for uid, name, active in rows)
+        rows = db.execute('SELECT user_id,role FROM members WHERE active=1 ORDER BY user_id').fetchall()
+        return '\n'.join(f"{uid}: {'developer' if name == 'operator' else name}" for uid, name in rows)
     args = argument.split()
     try:
         target = int(args[0])
