@@ -110,3 +110,8 @@ def queue_report(db, text, chat_id=None, required_role="operator", event_key=Non
                    (chunk, chat_id, required_role, key,
                     json.dumps(reply_markup) if reply_markup and index == len(chunks)-1 else None,
                     message_key if len(chunks) == 1 else None, authorized_by))
+
+
+def private_destination(db, chat_id):
+    from gateway import access
+    return int(chat_id) > 0 and access.allowed(db, int(chat_id))

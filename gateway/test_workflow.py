@@ -20,7 +20,7 @@ class WorkflowTests(unittest.TestCase):
             put(self.db,'owner',123)
             access.ensure_owner(self.db)
             put(self.db,'watch:123','on')
-            access.grant(self.db,123,456,'operator')
+            access.grant(self.db,123,456,'developer')
             access.grant(self.db,123,789,'viewer')
 
     def register(self,number=1,mode='ask'):

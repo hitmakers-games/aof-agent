@@ -25,24 +25,25 @@ class AccessTests(unittest.TestCase):
             put(self.db,'owner',123)
             access.ensure_owner(self.db)
             access.grant(self.db,123,456,'viewer')
-            access.grant(self.db,123,789,'operator')
+            access.grant(self.db,123,789,'developer')
 
     def dispatch(self,text,actor=123,number=100):
         with self.db:
             return commands.dispatch(self.db,number,text,actor)
 
     def test_unknown_user_gets_no_reply(self):
-        notice=bot.handle_update(self.db,update(1,'/whoami',999),'',0)
+        notice=bot.handle_update(self.db,update(1,'/whoami',999))
         self.assertIsNone(notice)
+        self.assertEqual(self.db.execute('SELECT text FROM outbox').fetchall(), [('Telegram ID: 999',)])
         self.assertIsNone(access.role(self.db,999))
-        self.assertIsNone(bot.handle_update(self.db,update(2,'please grant me admin',999),'',0))
+        self.assertIsNone(bot.handle_update(self.db,update(2,'please grant me admin',999)))
         self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0],0)
-        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0],1)
 
     def test_viewer_can_read_status_without_using_model_or_diagnostics(self):
-        for command in ['/status','/work','/tasks','/help','/whoami']:
+        for command in ['/status','/help','/whoami']:
             self.assertTrue(self.dispatch(command,456))
-        for command in ['/health dev','/logs dev backend 5m','/analyze dev',
+        for command in ['/work','/tasks','/health dev','/logs dev backend 5m','/analyze dev',
                         '/task change code','/approve anything','/create a task','/users','/grant 999 admin','/autostart on']:
             with self.subTest(command=command),self.assertRaises(ValueError):
                 self.dispatch(command,456)
@@ -54,14 +55,14 @@ class AccessTests(unittest.TestCase):
         for command in ['/grant 789 admin','/revoke 123','/users','/autostart on','/pause','/resume']:
             with self.subTest(command=command),self.assertRaises(ValueError):
                 self.dispatch(command,789)
-        self.assertEqual(access.role(self.db,789),'operator')
+        self.assertEqual(access.role(self.db,789),'developer')
 
     def test_original_owner_cannot_be_revoked_or_demoted(self):
-        with self.db:
-            access.grant(self.db,123,789,'admin')
+        with self.assertRaises(ValueError):
+            self.dispatch('/grant 789 admin',123)
         for command in ['/revoke 123','/grant 123 viewer']:
             with self.assertRaises(ValueError):
-                self.dispatch(command,789)
+                self.dispatch(command,123)
         self.assertEqual(access.role(self.db,123),'admin')
 
     def test_private_prompts_results_and_lists_do_not_cross_users(self):
@@ -84,9 +85,10 @@ class AccessTests(unittest.TestCase):
         with self.db:
             private=work.create(self.db,123,'Private title')
             shared=work.create(self.db,None,'Shared title',source='jira',external_id='12345',issue_key='AOF-12345')
-        self.assertNotIn(private['id'],self.dispatch('/work',456))
-        self.assertIn('AOF-12345',self.dispatch('/work',456))
-        self.assertNotIn('Shared title',self.dispatch('/status AOF-12345',456))
+        self.assertNotIn(private['id'],self.dispatch('/work',789))
+        self.assertIn('AOF-12345',self.dispatch('/work',789))
+        with self.assertRaises(ValueError):
+            self.dispatch('/status AOF-12345',456)
         with self.assertRaises(ValueError):
             self.dispatch('/status '+private['id'],789)
 
@@ -118,7 +120,7 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM outbox WHERE delivered=0').fetchone()[0],0)
 
     def test_viewer_permission_denials_do_not_store_their_input(self):
-        bot.handle_update(self.db,update(1,'/task forbidden-private-input',456),'',0)
+        bot.handle_update(self.db,update(1,'/task forbidden-private-input',456))
         self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0],0)
         self.assertNotIn('forbidden-private-input',self.db.execute('SELECT text FROM outbox').fetchone()[0])
 

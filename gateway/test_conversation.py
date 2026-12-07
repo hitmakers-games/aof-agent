@@ -15,7 +15,7 @@ class ConversationTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         with self.db:
             put(self.db,'owner',10)
-            access.grant(self.db,10,11,'operator')
+            access.grant(self.db,10,11,'developer')
 
     def enqueue(self, uid, text, actor=10, at=100):
         with self.db, patch('gateway.tasks.time.time',return_value=at):

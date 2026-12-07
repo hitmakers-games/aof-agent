@@ -7,6 +7,7 @@ import os
 import time
 
 from developer.git_tools import Repositories
+from coding.config import APPLICATION_REPOS
 from developer.jira import Jira
 from developer.kubernetes import Kubernetes,clean
 from developer.session import workspace
@@ -22,7 +23,8 @@ def schema(properties,required=()):
 
 STRING={'type':'string'}
 TOOLS=[
-    {'name':'settings','description':'Admin only: change the shared model or reasoning level, or grant/revoke Telegram user roles. Read or list access with action=users.','inputSchema':schema({'action':{'type':'string','enum':['model','reasoning','grant','revoke','users','pause','resume']},'value':STRING},['action'])},
+    {'name':'source','description':'Browse application source directories or read a source file on develop. Omit path to list the source root.','inputSchema':schema({'repository':{'enum':['aof-front','aof-back'],'type':'string'},'path':STRING,'line':{'type':'integer','minimum':1}},['repository'])},
+    {'name':'settings','description':'Admin only: change the shared model or reasoning level, or pause/resume work.','inputSchema':schema({'action':{'type':'string','enum':['model','reasoning','pause','resume']},'value':STRING},['action'])},
     {'name':'work','description':'The shared work queue. Use start only when the user explicitly requests queued or background work. Ordinary conversation and direct development do not require a task. Reuse reference for an existing Jira/Telegram task. Delete hides a closed local queue item while retaining its record and audit history; it never deletes an external Jira issue. Only set notify when asked for reports. Watch/unwatch subscribes this chat to a task, mine, all (admin), or jira; minutes=0 means changes only. Status includes the saved result. Background tasks use progress with a short description at meaningful stages.','inputSchema':schema({'action':{'type':'string','enum':['start','list','status','cancel','delete','watch','unwatch','progress']},'reference':STRING,'title':STRING,'description':STRING,'repositories':{'type':'array','items':STRING},'notify':{'type':'boolean'},'topic':{'type':'string','enum':['mine','all','jira']},'minutes':{'type':'integer','minimum':0,'maximum':1440},'events':{'type':'string','enum':['changes','finished']},'delivery':{'type':'string','enum':['answer','changes','published','deployed']}},['action'])},
     {'name':'memory','description':'Read cached startup indexes, or read a current Markdown document with repository/path in md-common or md-aof. Admins may remember a concise confirmed nonsecret fact in an existing chosen document. Owner-maintained files are read-only. Never save private conversations or personal data. Use Git for structured edits and new indexed documents.','inputSchema':schema({'action':{'type':'string','enum':['read','remember']},'text':STRING,'repository':{'type':'string','enum':['md-common','md-aof']},'path':STRING},['action'])},
     {'name':'health','description':'Safe service availability, without logs or sensitive configuration. Available to viewers.','inputSchema':schema({})},
@@ -48,6 +50,9 @@ class Developer:
 
     def call(self,name,args):
         access.require(self.db,self.actor,'viewer')
+        if name=='source':
+            from developer.source import read
+            return read(**args)
         if name=='settings':
             access.require(self.db,self.actor,'admin')
             action=args['action']
@@ -58,10 +63,10 @@ class Developer:
                 if action in {'model','reasoning'}:
                     from gateway.models import configure
                     return configure(self.db,self.actor,self.chat,action,args.get('value',''))
-                return access.command(self.db,self.actor,'/'+action,args.get('value',''))
+                raise ValueError('Use a Telegram command for access management.')
         if name=='work':
+            access.require(self.db,self.actor,'operator')
             if args['action']=='progress':
-                access.require(self.db,self.actor,'operator')
                 if not self.work_id:raise ValueError('Progress belongs to a running background task.')
                 with self.db:
                     self.db.execute("UPDATE work_items SET checkpoint=?,updated_at=? WHERE id=? AND state='running' AND approved_by=?",
@@ -93,19 +98,19 @@ class Developer:
         if name=='capabilities':
             runtime={'model':os.environ.get('AOF_MCP_MODEL'),'effort':os.environ.get('AOF_MCP_REASONING')}
             if not access.allowed(self.db,self.actor,'operator'):
-                return {'role':'viewer','runtime':runtime,'tools':['health','work.list','work.status']}
+                return {'role':'viewer','runtime':runtime,'tools':['source','health','capabilities']}
             return {'role':access.role(self.db,self.actor),'workspace':str(self.root),
                     'runtime':runtime,
                     'work':'shared queue; background tasks; opt-in reports',
-                    'shell':'workspace edits and commands enabled','git':'all corporate repositories; working branch commits and pushes',
+                    'shell':'workspace edits and commands enabled','git':'corporate repositories' if access.allowed(self.db,self.actor,'admin') else 'application repositories only',
                     'jira':'AOF read and write','kubernetes':'aof-agent read/write; cluster workload reads' if access.allowed(self.db,self.actor,'admin') else 'read-only workloads and log summaries',
-                    'self_deployment':'detached build, Terraform apply, rollback and restart reporting',
-                    'terraform':'agent module in the existing aof-k8s.tfstate',
+                    'self_deployment':'admin only',
+                    'terraform':'admin only',
                     'telegram':'connected conversation history available to permitted roles','pull_requests':'git.create_pr for a pushed task branch, subject to repository publishing permissions',
-                    'permissions':'admin: full agent control; operator: regular work only; viewer: safe status/health only'}
+                    'permissions':'admin: full control; developer: application development; viewer: read application source'}
         access.require(self.db,self.actor,'operator')
         if name in {'self_deploy','terraform'}:
-            if args.get('action')!='status':access.require(self.db,self.actor,'admin')
+            access.require(self.db,self.actor,'admin')
             from operations.client import execute
             values=dict(args)
             if name=='self_deploy' and values['action']=='start':values['action']='deploy'
@@ -121,7 +126,7 @@ class Developer:
             if name=='self_deploy' and result.get('state')=='queued':
                 with self.db:put(self.db,'request-operation:'+os.environ.get('AOF_MCP_REQUEST','0'),result['id'])
         elif name=='git':
-            if args.get('repository') in {'aof-agent','aof-infra'} and args.get('action') in {'commit','push','create_pr'}:
+            if args.get('action') != 'list' and args.get('repository') not in APPLICATION_REPOS:
                 access.require(self.db,self.actor,'admin')
             reference=args.pop('task',None)
             root=self.root
@@ -176,7 +181,13 @@ def main():
             method=request.get('method')
             if method=='initialize':result={'protocolVersion':request.get('params',{}).get('protocolVersion','2024-11-05'),'capabilities':{'tools':{}},'serverInfo':{'name':'aof-developer','version':'1.0'}}
             elif method=='ping':result={}
-            elif method=='tools/list':result={'tools':TOOLS}
+            elif method=='tools/list':
+                role = access.role(developer.db, developer.actor)
+                visible = TOOLS if role == 'admin' else [
+                    tool for tool in TOOLS if
+                    (role == 'developer' and tool['name'] not in {'settings','self_deploy','terraform'}) or
+                    (role == 'viewer' and tool['name'] in {'source','health','capabilities'})]
+                result={'tools':visible}
             elif method=='tools/call':
                 try:
                     params=request['params'];data=developer.call(params['name'],params.get('arguments',{}))

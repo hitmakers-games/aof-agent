@@ -16,7 +16,7 @@ class DraftTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         with self.db:
             put(self.db,'owner',123)
-            access.grant(self.db,123,456,'operator')
+            access.grant(self.db,123,456,'developer')
 
     def prepare(self,actor=123):
         with self.db:return drafts.propose(self.db,actor,[{'title':'Synthetic title','description':'Details'}],notify=False)
@@ -53,7 +53,7 @@ class DraftTests(unittest.TestCase):
         draft=self.prepare(456)
         with self.db:
             access.revoke(self.db,123,456)
-            access.grant(self.db,123,456,'operator')
+            access.grant(self.db,123,456,'developer')
             drafts.confirm(self.db,456,draft['id'],draft['revision'],'register_run')
         self.assertEqual(self.db.execute('SELECT count(*) FROM work_items').fetchone()[0],0)
         self.assertEqual(self.db.execute('SELECT state FROM task_drafts').fetchone()[0],'cancelled')

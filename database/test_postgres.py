@@ -97,17 +97,17 @@ class PostgresTests(unittest.TestCase):
         with self.db:
             put(self.db, "owner", 123)
             put(self.db, "offset", 1)
-        update = {"update_id": 1, "message": {"text": "/ask synthetic", "chat": {"id": 123, "type": "private"},
+        update = {"update_id": 1, "message": {"text": "/help", "chat": {"id": 123, "type": "private"},
                                              "from": {"id": 123, "is_bot": False}}}
-        with patch.object(tasks, "queue_report", side_effect=RuntimeError("synthetic failure")):
+        with patch("telegram.updates.queue_report", side_effect=RuntimeError("synthetic failure")):
             with self.assertRaises(RuntimeError):
-                bot.handle_update(self.db, update, "", 0)
+                bot.handle_update(self.db, update)
         self.assertEqual(bot.setting(self.db, "offset"), "1")
         self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 0)
-        bot.handle_update(self.db, update, "", 0)
-        bot.handle_update(self.db, update, "", 0)
+        bot.handle_update(self.db, update)
+        bot.handle_update(self.db, update)
         self.assertEqual(bot.setting(self.db, "offset"), "2")
-        self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT count(*) FROM outbox").fetchone()[0], 1)
 
     def parallel(self, operation):
@@ -158,7 +158,7 @@ class PostgresTests(unittest.TestCase):
 
     def test_report_failure_rolls_back_completion(self):
         self.queue()
-        with patch.object(tasks, "queue_report", side_effect=RuntimeError("synthetic failure")):
+        with patch("telegram.updates.queue_report", side_effect=RuntimeError("synthetic failure")):
             with self.assertRaises(RuntimeError):
                 tasks.finish(self.db, 1, "Synthetic result")
         self.assertEqual(tasks.task(self.db, 1)["status"], "running")

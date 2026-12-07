@@ -62,8 +62,10 @@ def create(db, actor, title, description='', source='telegram', mode='ask', exte
     issue_key = issue_key or new_issue_key(db,title)
     names = []
     if repositories:
-        from coding.config import repositories as validate
+        from coding.config import APPLICATION_REPOS, repositories as validate
         names = validate(repositories)
+        if actor is not None and set(names) - APPLICATION_REPOS:
+            access.require(db, actor, 'admin')
     rev = revision(title, description, mode, names)
     automatic = actor is not None and mode == 'auto' and setting(db, 'autostart', 'off') == 'on' and not origin_action
     state = 'queued' if automatic else 'awaiting_approval'
@@ -93,7 +95,8 @@ def approve(db, actor, reference, expected_revision=None):
     item = require_item(db, actor, reference, 'operator', lock=True)
     if expected_revision and item['revision'] != expected_revision:
         return 'changed'
-    if not access.allowed(db,actor,'admin') and set(json.loads(item['repositories'])) & {'aof-agent','aof-infra'}:
+    from coding.config import APPLICATION_REPOS
+    if not access.allowed(db,actor,'admin') and set(json.loads(item['repositories'])) - APPLICATION_REPOS:
         raise ValueError('Only administrators can change the agent or its infrastructure.')
     if item['state'] in TERMINAL or item['state'] == 'running':
         return item['state']

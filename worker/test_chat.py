@@ -69,17 +69,17 @@ class ChatTests(unittest.TestCase):
     def test_new_messages_remain_queued_while_worker_is_offline(self):
         update={"update_id": 1, "message": {"text": "Hi", "chat": {"id":123,"type":"private"},
                                                 "from":{"id":123,"is_bot":False}}}
-        bot.handle_update(self.db, update, "", 0)
+        bot.handle_update(self.db, update)
         self.assertEqual(self.db.execute("SELECT status FROM inbox").fetchone()[0], "queued")
         with self.db: bot.put(self.db, "engine_heartbeat", 0)
         update["update_id"]=2
-        bot.handle_update(self.db, update, "", 0)
+        bot.handle_update(self.db, update)
         self.assertEqual(self.db.execute("SELECT count(*) FROM inbox").fetchone()[0], 1)
 
     def test_admin_private_context_continues_across_chats_without_public_leaks(self):
         from gateway import access
         with self.db:
-            access.grant(self.db, 123, 456, 'operator')
+            access.grant(self.db, 123, 456, 'developer')
             for uid, source, actor, text in [(1,123,123,'private owner work'),
                                               (2,-20,123,'group work'),
                                               (3,456,456,'other private work')]:

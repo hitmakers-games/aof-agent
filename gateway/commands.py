@@ -2,27 +2,19 @@
 import time
 
 from gateway import access, tasks, work
+from telegram.commands import help_text
 from telegram.storage import setting, put
 
 
 STANDS = {'dev': 'aof-dev', 'feature': 'aof-feature', 'release': 'aof-release'}
 COMPONENTS = {'backend': 'aof-back', 'frontend': 'frontend-gateway'}
-VIEWER = {'/start', '/help', '/whoami', '/status', '/tasks', '/work', '/ops'}
+VIEWER = {'/start', '/help', '/whoami', '/status'}
 ADMIN = {'/grant', '/revoke', '/users', '/autostart', '/pause', '/resume', '/coding', '/ops'}
 
 
 def minimum(text):
     head = text.strip().split(maxsplit=1)[0].split('@', 1)[0].lower() if text.strip() else ''
     return 'admin' if head in ADMIN else 'viewer' if head in VIEWER or not head.startswith('/') or head=='/ask' else 'operator'
-
-
-def help_text(db, actor):
-    text = '/status — availability\n/tasks — work queue\n/status task — progress\n/whoami — your ID and role'
-    if access.allowed(db,actor,'operator'):
-        text += '\n/watch on|off — task reports\n/result task; /cancel task; /retry task'
-    if access.allowed(db,actor,'admin'):
-        text += '\n/grant id viewer|operator|admin; /revoke id; /users\n/pause; /resume — new background work\n/ops — self-deployment status'
-    return text
 
 
 def identifier(value):
@@ -52,7 +44,11 @@ def dispatch(db, update_id, text, actor=None, context=None, chat_id=None):
     if head in {'/grant','/revoke','/users','/whoami'}:
         return access.command(db, actor, head, argument)
     if head in {'/start','/help'}:
-        return help_text(db, actor)
+        help_message = help_text(db, actor)
+        if head == '/start':
+            put(db, f'menu-pending:{actor}', 1)
+            return access.command(db, actor, '/whoami', '') + '\n' + help_message
+        return help_message
     if head=='/ops':
         import json
         reference=argument or setting(db,'latest_operation','')
@@ -64,6 +60,10 @@ def dispatch(db, update_id, text, actor=None, context=None, chat_id=None):
     if head in {'/tasks','/work'}:
         return work.listing(db, actor)
     if head == '/status':
+        if access.role(db, actor) == 'viewer':
+            if argument:
+                access.require(db, actor, 'developer')
+            return 'Telegram bot online.'
         if argument:
             if argument.lstrip('#').isdigit():
                 access.require(db, actor, 'operator')

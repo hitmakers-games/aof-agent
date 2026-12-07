@@ -3,7 +3,7 @@ import json
 
 from gateway import access
 from telegram.api import TelegramError
-from telegram.storage import setting
+from telegram.storage import setting, private_destination
 
 
 def deliver_one(db, api):
@@ -16,8 +16,11 @@ def deliver_one(db, api):
     if actor is None:
         return False
     actor = int(actor)
-    from telegram.groups import enabled
-    permitted = access.allowed(db,actor,minimum) if actor>0 else enabled(db,actor) and access.allowed(db,authorized_by,minimum)
+    public_id = minimum == 'public-id'
+    if public_id:
+        permitted = actor > 0 and text == f'Telegram ID: {actor}' and not (markup or key or authorized_by)
+    else:
+        permitted = private_destination(db, actor) and access.allowed(db, actor, minimum)
     if not permitted:
         with db:
             db.execute('UPDATE outbox SET delivered=1 WHERE id=?', (report_id,))
@@ -66,7 +69,7 @@ def deliver_one(db, api):
         if key and message_id:
             db.execute('''INSERT INTO message_handles VALUES (?,?,?) ON CONFLICT(recipient,message_key)
                           DO UPDATE SET message_id=excluded.message_id''', (actor, key, message_id))
-        if message_id:
+        if message_id and not public_id:
             from telegram.history import record
             record(db,{'message_id':message_id,'chat':{'id':actor},'text':text,
                 'from':{'id':int(setting(db,'bot_id','0')),'username':setting(db,'bot_username','AofAgentBot')}})

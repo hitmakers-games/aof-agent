@@ -27,34 +27,76 @@ class BotTests(unittest.TestCase):
         self.addCleanup(self.db.close)
 
     def handle(self, update, now=10):
-        bot.handle_update(self.db, update, "private-code", 100, now)
+        return bot.handle_update(self.db, update, now=now)
 
     def pair(self):
-        self.handle(message(1, "/start private-code"))
+        with self.db:
+            bot.access.configure_admin(self.db, '123')
+        self.handle(message(1, '/start'))
 
-    def test_only_valid_unexpired_private_pairing_can_bind_owner(self):
-        wrong = message(1, "/start wrong")
-        group = message(2, "/start private-code")
-        group["message"]["chat"]["type"] = "group"
-        robot = message(3, "/start private-code")
-        robot["message"]["from"]["is_bot"] = True
-        for update in [wrong, group, robot]:
-            self.handle(update)
-            self.assertIsNone(bot.setting(self.db, "owner"))
-        self.handle(message(4, "/start private-code"), now=100)
-        self.assertIsNone(bot.setting(self.db, "owner"))
-        self.handle(message(5, "/start private-code"))
-        self.assertEqual(bot.setting(self.db, "owner"), "123")
-        self.handle(message(6, "/start private-code", sender=456))
-        self.assertEqual(bot.setting(self.db, "owner"), "123")
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
+    def test_public_commands_and_private_membership_round_trip(self):
+        self.pair()
+        stranger = 456
+        for uid, text in enumerate(('/start', '/help', '/status', '/grant 456 admin', 'hello'), 2):
+            self.assertIsNone(self.handle(message(uid, text, stranger)))
+        self.handle(message(7, '/whoami', stranger))
+        api = Mock()
+        while bot.deliver_one(self.db, api):
+            pass
+        self.assertEqual(api.call.call_args.kwargs['text'], 'Telegram ID: 456')
+        self.assertEqual(api.call.call_args.kwargs['chat_id'], stranger)
+        for uid, text in enumerate(('/grant 456 viewer', '/users', '/grant 456 developer'), 8):
+            self.handle(message(uid, text))
+        self.handle(message(11, '/help', stranger))
+        self.assertNotIn('/tasks', self.db.execute('SELECT text FROM outbox WHERE chat_id=456 AND delivered=0').fetchone()[0])
+        self.handle(message(12, '/revoke 456'))
+        self.assertIsNone(self.handle(message(13, '/start', stranger)))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0], 0)
+        self.assertIsNone(bot.access.role(self.db, stranger))
 
-    def test_unpaired_chat_gets_a_hint_without_disclosing_pairing_code(self):
-        notice = bot.handle_update(self.db, message(1, "hello"), "private-code", 100, now=10)
-        self.assertEqual(notice["chat_id"], 123)
-        self.assertNotIn("private-code", notice["text"])
-        self.assertEqual(bot.setting(self.db, "pairing_last_result"), "missing_code")
-        self.assertIsNone(bot.setting(self.db, "owner"))
+    def test_menus_follow_grants_and_revocation_without_a_worker(self):
+        self.pair()
+        api = Mock()
+        bot.sync_menu(self.db, api)
+        names = lambda: {item['command'] for item in api.call.call_args.kwargs['commands']}
+        self.assertEqual(names(), {'start','help','status','whoami','grant','revoke','users'})
+        self.handle(message(2, '/grant 456 developer'))
+        bot.sync_menu(self.db, api)
+        self.assertEqual(names(), {'start','help','status','whoami'})
+        self.assertNotIn('grant', names())
+        self.handle(message(3, '/grant 456 viewer'))
+        bot.sync_menu(self.db, api)
+        self.assertEqual(names(), {'start', 'help', 'status', 'whoami'})
+        self.handle(message(4, '/revoke 456'))
+        bot.sync_menu(self.db, api)
+        api.call.assert_called_with('deleteMyCommands', scope={'type':'chat','chat_id':456})
+        self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0], 0)
+
+    def test_deployed_bot_ignores_groups_edits_and_unknown_callbacks(self):
+        self.pair()
+        group = message(2, '/users')['message']
+        group['chat'] = {'type': 'supergroup', 'id': -1}
+        stranger = message(3, '/whoami', 456)['message']
+        for uid, payload in enumerate(({'message': group}, {'edited_message': stranger},
+                {'callback_query': {'from': stranger['from'], 'message': stranger, 'id': 'x'}}), 2):
+            self.assertIsNone(self.handle({'update_id': uid, **payload}))
+        self.assertFalse(bot.private_destination(self.db, -1))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0], 1)
+
+    def test_admin_setup_fails_closed_and_restarts_preserve_grants(self):
+        for value in ('', 'admin', '-1', '0', str(2**63)):
+            with self.assertRaises(ValueError):
+                bot.access.configure_admin(self.db, value)
+        self.pair()
+        with self.db:
+            bot.access.grant(self.db, 123, 456, 'viewer')
+            bot.access.configure_admin(self.db, '123')
+        self.assertEqual(bot.access.role(self.db, 456), 'viewer')
+        with self.db:
+            bot.access.configure_admin(self.db, '789')
+        self.assertIsNone(bot.access.role(self.db, 123))
+        self.assertIsNone(bot.access.role(self.db, 456))
+        self.assertEqual(bot.access.role(self.db, 789), 'admin')
 
     def test_duplicate_updates_do_not_duplicate_inbox_or_add_acknowledgments(self):
         self.pair()
@@ -67,8 +109,8 @@ class BotTests(unittest.TestCase):
         self.assertEqual(bot.setting(self.db, "offset"), "3")
 
     def test_unpaired_or_unauthorized_messages_are_not_saved_or_answered(self):
-        self.handle(message(1, "hello"))
-        self.handle(message(2, "/start private-code"))
+        self.pair()
+        self.handle(message(2, "/start", sender=456))
         self.handle(message(3, "execute something", sender=456))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 0)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
@@ -77,10 +119,10 @@ class BotTests(unittest.TestCase):
         self.pair()
         with patch.object(models, "snapshot", side_effect=sqlite3.OperationalError("disk full")):
             with self.assertRaises(sqlite3.OperationalError):
-                self.handle(message(2, "/ask request"))
+                self.handle(message(2, "investigate request"))
         self.assertEqual(bot.setting(self.db, "offset"), "2")
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 0)
-        self.handle(message(2, "/ask request"))
+        self.handle(message(2, "investigate request"))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0], 1)
 
     def test_report_is_only_delivered_to_owner_and_retried_after_failure(self):

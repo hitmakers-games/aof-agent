@@ -24,7 +24,9 @@ def claim(db):
         if not row:
             return None
         item = work.get(db, row[0])
-        if not access.allowed(db, item['approved_by'], 'operator'):
+        from coding.config import APPLICATION_REPOS
+        required = 'admin' if set(json.loads(item['repositories'])) - APPLICATION_REPOS else 'operator'
+        if not access.allowed(db, item['approved_by'], required):
             db.execute("UPDATE work_items SET state='awaiting_approval',approved_revision=NULL WHERE id=?", row)
             return None
         attempt, now, run_id = item['attempt'] + 1, time.time(), uuid.uuid4().hex

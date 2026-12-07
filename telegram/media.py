@@ -3,7 +3,7 @@ import base64
 import json
 import time
 import uuid
-from telegram.storage import put, setting
+from telegram.storage import put, setting, private_destination
 
 LIMIT = 20 * 1024 * 1024
 
@@ -42,6 +42,9 @@ def process_one(db, api):
         if time.time()-job['created'] > 120:
             raise ValueError('Expired Telegram transfer was not replayed.')
         if job['action']=='send':
+            from gateway import access
+            if not private_destination(db, job['chat']) or not access.allowed(db, job['chat'], 'developer'):
+                raise ValueError('An authorized developer chat is required.')
             content=base64.b64decode(job['content'],validate=True)
             if len(content)>LIMIT: raise ValueError('Attachment exceeds 20 MiB.')
             result=api.call('sendDocument',chat_id=job['chat'],caption=job['caption'],

@@ -19,7 +19,7 @@ class ToolsTest(unittest.TestCase):
         with self.db:
             put(self.db, 'owner', 10)
             put(self.db, 'group:-20:enabled', 1)
-            access.grant(self.db, 10, 11, 'operator')
+            access.grant(self.db, 10, 11, 'developer')
 
     def tearDown(self):
         self.db.close()
@@ -78,9 +78,29 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(service.call('git', args), service.repositories.execute.return_value)
         with self.db:
             access.grant(self.db, 10, 11, 'viewer')
-        with self.assertRaisesRegex(ValueError, 'operator access'):
+        with self.assertRaisesRegex(ValueError, 'developer access'):
             service.call('git', args)
         service.repositories.execute.assert_called_once_with(**args)
+
+    def test_viewer_browses_application_source_with_read_only_credentials(self):
+        from unittest.mock import patch
+        from developer import source
+        with self.db:
+            access.grant(self.db, 10, 11, 'viewer')
+        service = Developer.__new__(Developer)
+        service.db, service.actor = self.db, 11
+        with patch.object(source, 'GitHubApp') as github:
+            app = github.return_value
+            app.request.return_value = {'type':'file','encoding':'base64','path':'src/App.vue',
+                                        'sha':'revision','content':'Zmlyc3QKc2Vjb25k'}
+            self.assertEqual(service.call('source', {'repository':'aof-front','path':'App.vue','line':2})['text'], 'second')
+            app.token.assert_called_once_with('aof-front')
+            for repo, path in [('aof-agent', 'main.py'), ('aof-front', '../config.json')]:
+                with self.assertRaises(ValueError):
+                    service.call('source', {'repository':repo, 'path':path})
+            self.assertEqual(app.request.call_count, 1)
+        with self.assertRaises(ValueError):
+            service.call('work', {'action':'start'})
 
     def test_retry_returns_saved_jira_result(self):
         calls = []

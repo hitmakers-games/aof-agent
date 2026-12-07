@@ -6,6 +6,24 @@ and image definitions live here. Kubernetes/Helm/Terraform definitions live in
 `k8s/agent-*` and `k8s/selectel`. Both repositories use `master`.
 Temporary files and running containers are never the source of an implementation.
 
+## Telegram access
+
+Set the `admin-id` key in the mounted Telegram Secret to the administrator's numeric
+Telegram user ID alongside `token`. The gateway requires this key at startup.
+The first rollout of this policy, or changing that ID, starts a new access list.
+Restarts with the same ID preserve grants. In a private chat the admin can use
+`/grant ID viewer`, `/grant ID developer`, `/users`, and `/revoke ID`.
+An unknown user can obtain their own ID with `/whoami`. Group chats are silent.
+Access commands, help, and status run directly in the Telegram gateway.
+The shared Helm chart is in `aof-infra/k8s/agent-telegram`; the AOF release uses
+`aof-values.yaml`. Another bot uses a distinct release, token, admin ID, and
+storage. Set its pinned gateway image and create its release-named Secret.
+The chart defaults to commands only. To attach a worker, configure its image,
+command and private state claim under `engine`; a ConfigMap with `instructions.md`
+sets the bundled chat worker's personality. A worker with different tools can
+supply its own image. An external worker can consume the inbox and write the
+outbox in the bot's dedicated database with `externalEngine: true`.
+
 ## Code map
 
 | Directory | Responsibility |

@@ -33,7 +33,7 @@ class GatewayPostgresTests(unittest.TestCase):
             put(self.db,'owner',123)
             access.ensure_owner(self.db)
             access.grant(self.db,123,456,'viewer')
-            access.grant(self.db,123,789,'operator')
+            access.grant(self.db,123,789,'developer')
 
     def parallel(self,fn):
         barrier=threading.Barrier(2)
@@ -102,8 +102,8 @@ class GatewayPostgresTests(unittest.TestCase):
         self.assertNotIn('owner-secret',prompt_for(self.db,'new',789))
         self.assertNotIn('colleague-secret',prompt_for(self.db,'new',123))
         with self.assertRaises(ValueError):commands.dispatch(self.db,3,'/report 1',789)
-        with self.assertRaises(ValueError):commands.dispatch(self.db,4,'/ask forbidden',456)
-        self.assertIn('Developer:',commands.dispatch(self.db,5,'/status',456))
+        with self.assertRaises(ValueError):commands.dispatch(self.db,4,'/task forbidden',456)
+        self.assertEqual('Telegram bot online.',commands.dispatch(self.db,5,'/status',456))
 
     def test_denied_batch_rolls_back_all_prior_items(self):
         from telegram.updates import action
@@ -170,7 +170,7 @@ class GatewayPostgresTests(unittest.TestCase):
         with self.db:access.revoke(self.db,123,789)
         self.assertTrue(queue.cancelled(self.db,claimed))
         queue.finish(self.db,claimed,'cancelled','Stopped')
-        with self.db:access.grant(self.db,123,789,'operator')
+        with self.db:access.grant(self.db,123,789,'developer')
         self.assertIsNone(queue.claim(self.db))
 
 

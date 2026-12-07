@@ -78,8 +78,15 @@ def prompt_for(db, text, actor=None, chat_id=None):
     if role=='viewer':
         history=[]
     from gateway.agent_memory import context as shared_context
+    configured_instructions = os.environ.get('BOT_INSTRUCTIONS_FILE')
+    if configured_instructions:
+        instructions = Path(configured_instructions).read_text().strip()
+        if not instructions or len(instructions.encode()) > 32 * 1024:
+            raise TaskError('Invalid bot instructions file')
+    else:
+        instructions = INSTRUCTIONS + "\nShared identity and requirements:\n" + json.dumps(shared_context(include_knowledge=role!='viewer'),ensure_ascii=False)
     while True:
-        prompt = INSTRUCTIONS + "\nShared identity and requirements:\n" + json.dumps(shared_context(include_knowledge=role!='viewer'),ensure_ascii=False) + "\nAuthenticated context:\n" + json.dumps({"role":role,"actor":actor,"group_messages":group,"scope":"group" if int(conversation or 0)<0 else "private","history": history, "user": redact(text)}, ensure_ascii=False)
+        prompt = instructions + "\nAuthenticated context:\n" + json.dumps({"role":role,"actor":actor,"group_messages":group,"scope":"group" if int(conversation or 0)<0 else "private","history": history, "user": redact(text)}, ensure_ascii=False)
         if len(prompt.encode()) <= 64 * 1024:
             return prompt
         if not history:
@@ -267,7 +274,8 @@ def main():
             recover_interrupted(db)
             supervisor = ConversationSupervisor()
             from gateway.agent_memory import follow
-            threading.Thread(target=follow,daemon=True).start()
+            if not os.environ.get('BOT_INSTRUCTIONS_FILE'):
+                threading.Thread(target=follow,daemon=True).start()
             if Path('/run/secrets/jira/credentials.json').exists():
                 from gateway.jira_intake import follow as jira_follow
                 threading.Thread(target=jira_follow,daemon=True).start()

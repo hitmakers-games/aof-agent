@@ -11,6 +11,9 @@ BASES = {name: ('master' if name in {'aof-agent', 'aof-infra', 'aof-content-mana
                       'md-common', 'md-aof')}
 
 
+APPLICATION_REPOS = frozenset(BASES) - {'aof-agent', 'aof-infra', 'md-common', 'md-aof'}
+
+
 def repositories(value):
     names = value.split(',') if isinstance(value, str) else value
     if not isinstance(names, list) or not names or len(names) > len(BASES):
