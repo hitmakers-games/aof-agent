@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 
 from coding import queue
+from coding.publish import qa_gap, result as read_result
 from developer.session import workspace
 from gateway.agent_memory import context
 from gateway.redaction import redact
@@ -23,13 +24,16 @@ def process(item):
         chat=int(setting(db,'work-chat:'+item['id'],str(item['requester_id'] or actor)))
         root=workspace(actor,chat,item['id'])
         queue.checkpoint(db,item,'Working; workspace '+str(root))
+        delivery=setting(db,'work-delivery:'+item['id'],'changes' if json.loads(item['repositories']) else 'answer')
         prompt='''You are the AOF developer executing an explicitly requested background task.
 Complete it with shell and trusted tools. Shared identity and requirements follow.
 Use git tools for authenticated operations, including checkout first. You may discover
 repositories as needed; keep this task in its own workspace. For aof-agent/aof-infra,
 admins work on master, pulling before every push. Never force-push. When a PR is requested, use a task branch, push it,
 then call git create_pr and report the returned link.
-Use bounded relevant checks; avoid loops of self-review. Preserve other work and data.
+Run relevant checks on your final changes before publishing or requesting review.
+Diagnose and fix recoverable failures in this workspace, then rerun the affected checks.
+Preserve other work and data.
 Call work.progress with a short description when entering a meaningful stage, so the
 team can see what you are doing. Do not send Telegram updates unless subscribed.
 For self deployment commit and call self_deploy, then finish immediately: its detached
@@ -43,10 +47,16 @@ Do not substitute a plan or another task. Return the required JSON outcome. Use 
 when the requested result has not been achieved; completed never means only that you stopped.
 '''+json.dumps({'shared':context(),'title':item['title'],'request':item['description'],
               'repositories':json.loads(item['repositories']),'workspace':str(root),
-              'expected_delivery':setting(db,'work-delivery:'+item['id'],'changes' if json.loads(item['repositories']) else 'answer'),
+              'expected_delivery':delivery,
               'previous_result':item.get('result'),'previous_checkpoint':item.get('checkpoint')},ensure_ascii=False)
+        def review_qa(response):
+            if setting(db,'request-operation:'+item['id']):
+                return None  # The detached job is waiting for this worker to finish.
+            return qa_gap(read_result(response))
+
         result=model_reply(prompt,actor=actor,chat_id=chat,request_id=item['id'],work_id=item['id'],
             model_options=item['model_options'],cancelled=lambda:queue.cancelled(db,item),
+            review_qa=review_qa if delivery in {'changes','published'} else None,
             output_schema=json.loads((Path(__file__).resolve().parent.parent/'coding/result.schema.json').read_text()))
         state,summary=verify(db,item,result)
         queue.finish(db,item,state,redact(summary))

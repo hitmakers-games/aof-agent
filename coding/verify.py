@@ -8,11 +8,13 @@ from worker.run import TaskError, child_environment
 from coding.sandbox import options
 
 
-def check(root, names, commands):
-    observed = [entry for entry in commands if entry.get('exit_code') == 0 and
+def check(root, names, commands, timeout=120):
+    observed = [entry for entry in commands if
                 re.search(r'\b(test|pytest|unittest|mvn|gradle|vitest|jest|tsc|build)\b', entry.get('command',''))]
     if not observed:
-        raise TaskError('No successful verification command was observed; publication held.')
+        raise TaskError('No verification command was observed.')
+    if observed[-1].get('exit_code') != 0:
+        raise TaskError('The last observed verification command did not pass. Inspect its result and rerun the affected check.')
     if 'aof-agent' not in names:
         return
     directory = root / 'aof-agent'
@@ -26,8 +28,9 @@ def check(root, names, commands):
             '--','python3','-m','unittest',*modules]
     # The independently repeated check remains inside Codex's enforced sandbox.
     try:
-        result = subprocess.run(args,env=env,capture_output=True,timeout=120)
+        result = subprocess.run(args,env=env,capture_output=True,timeout=timeout)
     except (OSError,subprocess.TimeoutExpired):
         raise TaskError('Independent gateway verification did not finish; publication held.') from None
     if result.returncode:
-        raise TaskError('Independent gateway regression suite failed; publication held.')
+        raise TaskError('Independent regression suite failed. Reproduce in aof-agent with '
+                        'PYTHONPATH=.:repositories python3 -m unittest ' + ' '.join(modules))

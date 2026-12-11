@@ -15,8 +15,10 @@ Do not run commands that contact game stands or external business integrations.
 Package downloads through the supplied dependency proxy are allowed. Do not use SSH.
 Do not edit Git metadata, remotes, workflows, credentials or instructions. Do not
 commit, push or create PRs: the controller reviews and publishes your working diff.
-Do not skip failing tests to claim success. If essential verification is unavailable,
-set outcome=blocked and explain exactly what is missing. Leave your work intact.
+If a relevant check fails, inspect its output, fix the cause within scope, and rerun
+it on the changed version before handing off to the controller. If an essential
+check remains blocked after available recovery steps, report what you tried and
+the specific remaining blocker. Leave your work intact.
 Finish with ONLY a JSON object:
 {"outcome":"completed or blocked","summary":"concrete result","tests":["checks actually run and results"],"limitations":["remaining gaps, or empty list"]}.
 Do not report completed unless the requested implementation and relevant checks passed.
