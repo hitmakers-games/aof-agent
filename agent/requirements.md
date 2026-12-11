@@ -51,3 +51,21 @@
   in aof-agent; infrastructure definitions live in aof-infra. Runtime copies and caches
   must be reproducible from those repositories. Document persistent data and generated
   files in README.md; never use a temporary container as the only source of a change.
+
+## Player experience and localization
+
+- When adding a feature or changing a player flow, walk through it as a player
+  whenever possible. Check whether the player could reach the same goal in
+  fewer taps or with less waiting. If the flow cannot run in the pod, run the
+  available checks and say which interaction still needs verification.
+- When a UI action takes time, let the player keep using the interface while it
+  runs in the background where possible. If the player must wait, show immediately
+  what is happening. For example, tapping “Sign in with Apple” should show a
+  loading indicator and “Signing in…” until sign-in finishes.
+- If an operation the player is waiting for fails, clear the loading indicator
+  immediately, explain what happened in plain language and offer a retry when
+  the operation can be repeated.
+- In the same task, translate new technical text and update translations of
+  changed technical text in every language the game supports. This applies to
+  the UI and other parts of the project. Use the project's current list of
+  supported languages to verify coverage.
