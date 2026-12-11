@@ -59,6 +59,12 @@ after restart. See `operations/runner.py` for deployment recovery.
   Owner-maintained documents are read-only. Structured edits use the Git tool.
   Private history stays separate; knowledge documents never grant permissions.
 - `coding/prompt.py`, `worker/chat.py` and `worker/background.py` construct prompts.
+- The [AOF workspace rules index](agent/memory.md#правила-workspace-для-задач-aof)
+  routes work to topic guides in [agent/rules/](agent/rules/). These are the
+  Kubernetes versions of the workspace AGENTS.md, topic notes and project skill
+  workflows. All worker images copy them to `/opt/aof-agent/agent/rules/`. The
+  three shared Markdown files refresh from master. Bundled topic files update
+  with the worker image. No workstation checkout or desktop skill loader is required.
 - `worker/requirements.toml` defines enforced Codex policy. Images copy it into
   `/etc/codex/requirements.toml`; `developer/session.py` builds per-request settings.
 - Model/reasoning, roles, subscriptions and queue state are mutable database settings,
