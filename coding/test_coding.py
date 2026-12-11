@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from coding import commands, config, git, publish, queue
+from coding import commands, config, executor, git, publish, queue, verify
 from gateway import access, work
 from telegram.storage import connect, put
 from worker.run import TaskError
@@ -157,6 +157,31 @@ class CodingTests(unittest.TestCase):
         self.assertEqual((target/'sample.py').read_text(),'answer=2\n')
         self.assertEqual((target/'extra.py').read_text(),'extra=True\n')
         self.assertEqual((original/'sample.py').read_text(),'answer=2\n')
+
+    def test_isolated_worker_repairs_failed_independent_check_before_publication(self):
+        response = json.dumps({'outcome':'completed','summary':'Changed','tests':['checked result'],'limitations':[]})
+        outputs = [{'response':response,'commands':['first run']}, {'response':response,'commands':['second run']}]
+        for final_error in [None, TaskError('Still failing')]:
+            with self.subTest(repaired=final_error is None):
+                with patch.object(executor,'run_codex',side_effect=outputs) as codex, \
+                        patch.object(executor,'check',side_effect=[TaskError('Regression failed'),final_error]) as check:
+                    if final_error:
+                        with self.assertRaisesRegex(TaskError,'Still failing'):
+                            executor.run_checked([], 'Implement the approved fix', self.root, ['aof-agent'], {}, lambda: False)
+                    else:
+                        self.assertEqual(executor.run_checked([], 'Implement the approved fix', self.root,
+                                                              ['aof-agent'], {}, lambda: False),response)
+                    self.assertEqual(codex.call_count,2)
+                    self.assertIn('Regression failed',codex.call_args.args[1])
+                    self.assertLessEqual(codex.call_args.args[2],codex.call_args_list[0].args[2])
+                    check.assert_called_with(self.root,['aof-agent'],['second run'],timeout=120)
+
+    def test_isolated_worker_rechecks_a_failure_after_an_earlier_pass(self):
+        run = {'command':'npm run build','exit_code':0}
+        failed = dict(run,exit_code=1)
+        with self.assertRaisesRegex(TaskError,'did not pass'):
+            verify.check(self.root,['aof-front'],[run,failed])
+        verify.check(self.root,['aof-front'],[run,failed,run])
 
 
 if __name__=='__main__':unittest.main()

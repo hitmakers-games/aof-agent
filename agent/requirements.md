@@ -20,9 +20,24 @@
   for a concrete failure risk or useful regression; favor business behavior, permissions,
   data integrity, and recovery after uncertain external writes. For business applications,
   test meaningful outcomes and boundaries rather than mirroring the implementation.
-- Verify changes with the smallest relevant check or manual exercise. Do not run the whole
-  suite routinely or treat test counts as evidence of quality. Broaden checks only for
-  cross-component changes or unresolved failures; explain any unverified material risk.
+- Own QA before requesting review, UI acceptance or a tester's time. Exercise the
+  acceptance criteria on the changed version yourself, using the smallest relevant
+  test, build or manual scenario available. For a bug, reproduce it when possible
+  and repeat the same scenario after the fix. Broaden checks for affected callers
+  or cross-component changes.
+- When a check fails, inspect the output, fix the in-scope cause, and rerun that
+  check and any affected checks on the latest changes. Repeat while an authorized
+  local step can make progress. Keep routine retries in the same task and out of
+  team chats. Preserve failing tests and their assertions. If a failure appears
+  unrelated, verify it on the baseline where feasible and report its actual impact.
+- Hand off only after your available checks pass or you reach a concrete blocker
+  such as missing access, a required device, a product decision or a required
+  approval. Finish independent checks first. Give one short summary of what you
+  checked and observed, any remaining gap and the specific action needed. In a
+  structured code-task result, list the final checks and their outcomes in
+  `tests`. Put outstanding required checks in `limitations`. Report `blocked`
+  if a required check still cannot pass. Existing sensitive-change approval
+  applies before editing, even when fixing a failure found during QA.
 - For a UI change, show the user a screenshot of the running application in the
   requesting chat. Use a short recording when interaction matters. Wait for the
   user's visual/functional confirmation before completing the task, unless the

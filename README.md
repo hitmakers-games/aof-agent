@@ -109,6 +109,13 @@ The VPN suites require `cryptography` (provided by the VPN image; install it in
 a local virtual environment for host testing). Prefer the smallest relevant check
 or manual exercise; tests are not required for every change. Keep regression tests
 for concrete failure risks rather than prompt wording or implementation details.
+The developer exercises acceptance criteria, fixes recoverable failures and reruns
+the affected checks before asking for review. A background code task that claims
+completion with an empty check report or outstanding required checks gets one
+internal follow-up in the same thread. The isolated executor also gives the worker
+a repair attempt when independent verification fails. Both use the original
+workspace and deadline. Human approvals still apply to sensitive edits and UI acceptance.
+
 Select component suites to run in isolated processes:
 
 ```sh

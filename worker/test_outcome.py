@@ -38,8 +38,21 @@ class OutcomeTests(unittest.TestCase):
         git.run(['add','example.py'],root);git.run(['commit','-qm','Initial'],root)
         artifacts.checkout(self.db,self.item['id'],'aof-agent',root)
         (root/'example.py').write_text('value=2\n')
+        self.assertEqual(verify(self.db,self.item,self.response)[0],'blocked')
+        report=json.loads(self.response)
+        report['tests']=['Read example.value from the changed module: 2']
+        self.response=json.dumps(report)
         self.assertEqual(verify(self.db,self.item,self.response)[0],'completed')
+        with_gaps=dict(report,limitations=['Required behavior on existing data is unverified'])
+        state,summary=verify(self.db,self.item,json.dumps(with_gaps))
+        self.assertEqual(state,'blocked')
+        self.assertIn(with_gaps['limitations'][0],summary)
         with self.db:put(self.db,'work-delivery:'+self.item['id'],'published')
+        self.assertEqual(verify(self.db,self.item,self.response)[0],'blocked')
+        git.run(['commit','-am','Implement change'],root)
+        artifacts.published(self.db,self.item['id'],'aof-agent',root)
+        self.assertEqual(verify(self.db,self.item,self.response)[0],'completed')
+        (root/'example.py').write_text('value=3\n')
         self.assertEqual(verify(self.db,self.item,self.response)[0],'blocked')
 
     def test_deployment_stays_in_progress_until_the_operation_finishes(self):
