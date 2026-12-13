@@ -91,7 +91,8 @@ class Client:
 
 
 def run(command, environment, root, model, effort, prompt, timeout=3600,
-        cancelled=None, followups=None, accepted=None, released=None, progress=None, output_schema=None, interim=None, responding=None):
+        cancelled=None, followups=None, accepted=None, released=None, progress=None, output_schema=None, interim=None,
+        responding=None, review_qa=None):
     client = Client(command, environment)
     try:
         client.request('initialize', {'clientInfo': {'name': 'aof_agent', 'title': 'AOF Agent', 'version': '1'}})
@@ -142,10 +143,32 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
                     progress(item)
             elif method == 'turn/completed':
                 result = params['turn']
+                if result.get('id', turn) != turn:
+                    continue
                 if result['status'] != 'completed':
                     raise TaskError('Codex turn ended with '+result['status'])
                 if not response.strip():
                     raise TaskError('Codex returned no final reply')
+                if review_qa:
+                    gap = review_qa(response)
+                    review_qa = None  # One internal hand-back. The final verifier still checks the result.
+                    if gap:
+                        if cancelled and cancelled():
+                            raise TaskCancelled('Stopped before QA; existing files were preserved')
+                        request = (
+                            gap + ' Continue QA on the existing changes in this same workspace. '
+                            'Run missing checks, repair in-scope failures and rerun affected checks. '
+                            'Report actual checks and results. If you need human action, return blocked '
+                            'with the specific blocker. Keep existing approval boundaries. Check the '
+                            'status of prior external actions before publishing any verified fix.'
+                        )
+                        repair = {**parameters, 'input': [{'type': 'text', 'text': request}]}
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TaskError('Codex turn timed out before QA; workspace preserved')
+                        turn = client.request('turn/start', repair, timeout=min(60, remaining))['turn']['id']
+                        response = ''
+                        continue
                 return response
             elif method == 'error' and not params.get('willRetry', False):
                 error=params.get('error',{})

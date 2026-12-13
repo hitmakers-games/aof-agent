@@ -168,7 +168,8 @@ def interim_reply(db, item, text):
 
 
 def model_reply(prompt, cancelled=None, actor=None, chat_id=None, request_id=None, model_options=None,
-                work_id=None, followups=None, accepted=None, released=None, output_schema=None, interim=None, responding=None):
+                work_id=None, followups=None, accepted=None, released=None, output_schema=None, interim=None, responding=None,
+                review_qa=None):
     from gateway import access
     selected=models.validate(model_options or models.DEFAULT)
     actor_role='operator'
@@ -189,7 +190,7 @@ def model_reply(prompt, cancelled=None, actor=None, chat_id=None, request_id=Non
         args+=['-c','features.shell_tool=false','-c','features.unified_exec=false']
     return run_app_server(args,child_environment(os.environ),root,selected['model'],selected['effort'],
         prompt,timeout=3600,cancelled=cancelled,followups=followups,accepted=accepted,
-        released=released,output_schema=output_schema,interim=interim,responding=responding)
+        released=released,output_schema=output_schema,interim=interim,responding=responding,review_qa=review_qa)
 
 
 def record_failure(db, request, error):

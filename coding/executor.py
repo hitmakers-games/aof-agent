@@ -5,10 +5,45 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 
 from coding.config import task_directory, repositories
+from coding.publish import qa_gap, result as read_result
 from coding.sandbox import options
-from worker.run import TaskError, child_environment, command, run_codex
+from coding.verify import check
+from worker.run import TaskCancelled, TaskError, child_environment, command, run_codex
+
+
+def run_checked(args, prompt, root, names, environment, cancelled):
+    """Keep independent QA and its repair in the original sandbox and time budget."""
+    deadline = time.monotonic() + 1800
+    request = prompt
+    for attempt in range(2):
+        if cancelled():
+            raise TaskCancelled('Cancelled before verification')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TaskError('QA timed out; workspace preserved.')
+        output = run_codex(args, request, remaining, environment, cancelled=cancelled, include_commands=True)
+        report = read_result(output['response'])
+        if report['outcome'] == 'blocked':
+            return output['response']
+        try:
+            gap = qa_gap(report)
+            if gap:
+                raise TaskError('\n'.join([gap, *report['limitations']])[:2000])
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TaskError('QA timed out; workspace preserved.')
+            check(root, names, output['commands'], timeout=min(remaining, 120))
+            return output['response']
+        except TaskError as error:
+            if attempt:
+                raise
+            request = (prompt + '\nThe previous implementation is already in this workspace. '
+                       'Independent QA reported: ' + str(error) + '\nInspect the existing diff, '
+                       'reproduce and fix in-scope failures and rerun the affected checks. '
+                       'Keep the original scope, approvals and restrictions.')
 
 
 class Execution:
@@ -58,12 +93,8 @@ class Execution:
                            '-c', 'shell_environment_policy.set=' + shell_toml,
                            '-c', 'web_search="disabled"', '-c', 'features.view_image=false']
             environment = child_environment(os.environ)
-            output = run_codex(args, value['prompt'], 1800, environment, cancelled=self.cancel.is_set, include_commands=True)
-            from coding.publish import result
-            if result(output['response'])['outcome'] == 'completed':
-                from coding.verify import check
-                check(root, value['repositories'], output['commands'])
-            self.output, self.state = output['response'], 'completed'
+            self.output = run_checked(args, value['prompt'], root, value['repositories'], environment, self.cancel.is_set)
+            self.state = 'completed'
         except TaskError as error:
             self.output, self.state = str(error), 'cancelled' if self.cancel.is_set() else 'failed'
         except (OSError, ValueError):

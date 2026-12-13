@@ -2,17 +2,12 @@
 import json
 
 from developer import artifacts
+from coding.publish import qa_gap, result as read_result
 from telegram.storage import setting
-from worker.run import TaskError
 
 
 def verify(db, item, response):
-    try:
-        result=json.loads(response)
-        if result['outcome'] not in {'completed','blocked'} or not isinstance(result['summary'],str):
-            raise ValueError('Invalid outcome')
-    except (ValueError,KeyError,TypeError):
-        raise TaskError('Worker returned no structured outcome; completion was not confirmed') from None
+    result=read_result(response)
     summary=result['summary']
     if result['outcome']=='blocked':return 'blocked',summary
     expected=setting(db,'work-delivery:'+item['id'],'changes' if json.loads(item['repositories']) else 'answer')
@@ -24,10 +19,17 @@ def verify(db, item, response):
         state=json.loads(setting(db,'operation:'+operation,'{}')).get('state')
         if state=='failed':return 'failed','Deployment failed: '+operation+'\n'+summary
         if state!='completed':return 'deploying','Deployment is running: '+operation+'\n'+summary
-    elif expected=='deployed':
+        return 'completed',summary
+    if expected=='deployed':
         return 'blocked','No deployment operation was started.\n'+summary
-    elif expected=='published' and not any(row['published'] and row['committed'] for row in evidence):
-        return 'blocked','No new published commit was verified.\n'+summary
+    if expected=='published':
+        changed = [row for row in evidence if row['committed'] or row['changed_files']]
+        if not changed or not all(row['published'] and row['committed'] and not row['changed_files'] for row in changed):
+            return 'blocked','The final changes have not all been verified as published.\n'+summary
+    if expected in {'changes','published'}:
+        gap = qa_gap(result)
+        if gap:
+            return 'blocked','\n'.join([gap, *result['limitations']])
     return 'completed',summary
 
 

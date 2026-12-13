@@ -26,9 +26,19 @@ def result(text):
     return value
 
 
+def qa_gap(report):
+    """Return missing QA evidence when a worker claims its code task is complete."""
+    if report['outcome'] == 'completed':
+        if not any(check.strip() for check in report['tests']):
+            return 'The code-task result has no final check and observed outcome.'
+        if report['limitations']:
+            return 'The code-task result still lists outstanding required checks.'
+    return None
+
+
 def publish(app, item, root, response, cancelled=lambda: False, recorded=lambda link: None):
     value = result(response)
-    if value['outcome'] != 'completed' or not value['tests'] or value['limitations']:
+    if value['outcome'] != 'completed' or qa_gap(value):
         raise TaskError('Verification blocked: ' + redact(value['summary'])[:1200] + '\n' + '\n'.join(value['limitations'])[:1200])
     links = []
     for name in json.loads(item['repositories']):

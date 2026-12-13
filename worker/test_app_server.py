@@ -1,6 +1,7 @@
-"""Typing commitment follows commentary, never reasoning or a final control marker."""
+"""Turn delivery, typing and in-thread QA follow-ups."""
 import unittest
 from unittest.mock import Mock, patch
+from coding.publish import qa_gap, result
 from worker import app_server
 
 
@@ -20,3 +21,37 @@ class RespondingTests(unittest.TestCase):
                 with patch.object(app_server,'Client',return_value=client):
                     self.assertEqual(app_server.run([],{},'.','model','medium','hello',responding=responding),text)
                 self.assertEqual(responding.call_count,int(phase=='commentary'))
+
+    def test_incomplete_qa_continues_in_same_thread_before_returning(self):
+        client = Mock()
+        client.notifications = []
+        for reply in ['first report', 'report after QA']:
+            client.notifications.extend([
+                {'method':'item/completed','params':{'item':{'type':'agentMessage','phase':'final','text':reply}}},
+                {'method':'turn/completed','params':{'turn':{'status':'completed'}}},
+            ])
+        client.request.side_effect = [{}, {'thread':{'id':'one'}}, {'turn':{'id':'first'}}, {'turn':{'id':'second'}}]
+        review = Mock(return_value='A required check is missing.')
+        interim = Mock()
+        schema = {'type':'object'}
+        with patch.object(app_server,'Client',return_value=client):
+            final = app_server.run([],{},'.','model','medium','original task',review_qa=review,
+                                   output_schema=schema,interim=interim)
+        self.assertEqual(final,'report after QA')
+        review.assert_called_once_with('first report')
+        interim.assert_not_called()
+        method, params = client.request.call_args.args
+        self.assertEqual((method,params['threadId'],params['outputSchema']),('turn/start','one',schema))
+        self.assertIn(review.return_value,params['input'][0]['text'])
+
+    def test_blocked_task_does_not_repeat_when_confirmation_is_needed(self):
+        client = Mock()
+        response = '{"outcome":"blocked","summary":"Confirm the payment change","tests":[],"limitations":[]}'
+        client.notifications = [
+            {'method':'item/completed','params':{'item':{'type':'agentMessage','phase':'final','text':response}}},
+            {'method':'turn/completed','params':{'turn':{'status':'completed'}}},
+        ]
+        client.request.side_effect = [{}, {'thread':{'id':'one'}}, {'turn':{'id':'first'}}]
+        with patch.object(app_server,'Client',return_value=client):
+            actual = app_server.run([],{},'.','model','medium','task',review_qa=lambda reply: qa_gap(result(reply)))
+        self.assertEqual(actual,response)
