@@ -42,7 +42,8 @@ class PostgresTests(unittest.TestCase):
         with self.db:
             put(self.db, "owner", 123)
             tasks.enqueue(self.db, task_id, "Synthetic task")
-        tasks.claim(self.db, "model")
+            put(self.db, f"chat-ready:{task_id}", 0)
+        self.assertEqual(tasks.claim(self.db, "model")["update_id"], task_id)
         with self.db:
             self.db.execute("DELETE FROM outbox")
 
@@ -133,7 +134,9 @@ class PostgresTests(unittest.TestCase):
 
     def test_concurrent_workers_claim_one_task_once(self):
         with self.db:
+            put(self.db, "owner", 123)
             tasks.enqueue(self.db, 1, "Synthetic task")
+            put(self.db, "chat-ready:1", 0)
         results = self.parallel(lambda db: tasks.claim(db, "model"))
         self.assertEqual(sum(item is not None for item in results), 1)
         self.assertEqual(tasks.task(self.db, 1)["status"], "running")
@@ -158,7 +161,7 @@ class PostgresTests(unittest.TestCase):
 
     def test_report_failure_rolls_back_completion(self):
         self.queue()
-        with patch("telegram.updates.queue_report", side_effect=RuntimeError("synthetic failure")):
+        with patch("gateway.tasks.queue_report", side_effect=RuntimeError("synthetic failure")):
             with self.assertRaises(RuntimeError):
                 tasks.finish(self.db, 1, "Synthetic result")
         self.assertEqual(tasks.task(self.db, 1)["status"], "running")
@@ -171,6 +174,7 @@ class PostgresTests(unittest.TestCase):
         self.queue()
         with self.db:
             tasks.enqueue(self.db, 2, "Next synthetic task")
+            put(self.db, "chat-ready:2", 0)
         other = connect()
         self.addCleanup(other.close)
         tasks.recover(other, "model")

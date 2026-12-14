@@ -8,7 +8,11 @@ from telegram.storage import setting
 
 def verify(db, item, response):
     result=read_result(response)
-    summary=result['summary']
+    # The durable result is also what work.status and later attempts can recall.
+    lines = [result['summary'], *result['tests']]
+    if result['limitations']:
+        lines.extend(['Limitations', *result['limitations']])
+    summary = '\n'.join(lines)
     if result['outcome']=='blocked':return 'blocked',summary
     expected=setting(db,'work-delivery:'+item['id'],'changes' if json.loads(item['repositories']) else 'answer')
     evidence=artifacts.inspect(db,item['id'])
@@ -29,7 +33,7 @@ def verify(db, item, response):
     if expected in {'changes','published'}:
         gap = qa_gap(result)
         if gap:
-            return 'blocked','\n'.join([gap, *result['limitations']])
+            return 'blocked',gap + '\n' + summary
     return 'completed',summary
 
 

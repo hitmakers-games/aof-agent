@@ -174,7 +174,7 @@ class CodingTests(unittest.TestCase):
                     self.assertEqual(codex.call_count,2)
                     self.assertIn('Regression failed',codex.call_args.args[1])
                     self.assertLessEqual(codex.call_args.args[2],codex.call_args_list[0].args[2])
-                    check.assert_called_with(self.root,['aof-agent'],['second run'],timeout=120)
+                    check.assert_called_with(self.root,['aof-agent'],['second run'],timeout=120,previous=['first run'])
 
     def test_isolated_worker_rechecks_a_failure_after_an_earlier_pass(self):
         run = {'command':'npm run build','exit_code':0}
@@ -182,6 +182,22 @@ class CodingTests(unittest.TestCase):
         with self.assertRaisesRegex(TaskError,'did not pass'):
             verify.check(self.root,['aof-front'],[run,failed])
         verify.check(self.root,['aof-front'],[run,failed,run])
+
+    def test_unrelated_success_cannot_clear_a_failed_build_during_repair(self):
+        failed = {'command':'npm run build','exit_code':1}
+        passed = {'command':'npm test','exit_code':0}
+        with self.assertRaisesRegex(TaskError,'did not pass'):
+            verify.check(self.root,['aof-front'],[failed,passed])
+        report = json.dumps({'outcome':'completed','summary':'Changed','tests':['checked'],'limitations':[]})
+        for repair, expected in [([passed],False), ([],False), ([dict(failed,exit_code=0)],True)]:
+            outputs = [{'response':report,'commands':commands} for commands in [[failed],repair]]
+            with self.subTest(repair=repair), patch.object(executor,'run_codex',side_effect=outputs):
+                args = ([], 'Fix', self.root, ['aof-front'], {}, lambda: False)
+                if expected:
+                    self.assertEqual(executor.run_checked(*args), report)
+                else:
+                    with self.assertRaises(TaskError):
+                        executor.run_checked(*args)
 
 
 if __name__=='__main__':unittest.main()

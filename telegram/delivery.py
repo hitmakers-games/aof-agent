@@ -7,20 +7,30 @@ from telegram.storage import setting, private_destination
 
 
 def deliver_one(db, api):
-    row = db.execute('''SELECT id,text,chat_id,required_role,reply_markup,message_key,authorized_by FROM outbox
+    row = db.execute('''SELECT id,text,chat_id,required_role,reply_markup,message_key,authorized_by,event_key FROM outbox
                         WHERE delivered=0 ORDER BY id LIMIT 1''').fetchone()
     if row is None:
         return False
-    report_id, text, actor, minimum, markup, key, authorized_by = row
+    report_id, text, actor, minimum, markup, key, authorized_by, event = row
     actor = actor or setting(db, 'owner')
     if actor is None:
         return False
     actor = int(actor)
     public_id = minimum == 'public-id'
-    if public_id:
+    reply_to = None
+    if actor < 0:
+        from telegram.groups import reply_target
+        reply_to = reply_target(db, actor, authorized_by, event)
+        permitted = reply_to and not key and access.allowed(db,authorized_by,minimum)
+    elif public_id:
         permitted = actor > 0 and text == f'Telegram ID: {actor}' and not (markup or key or authorized_by)
     else:
         permitted = private_destination(db, actor) and access.allowed(db, actor, minimum)
+        if permitted and key and key.startswith('decision:'):
+            from gateway import decisions, work
+            _, uid, run = key.split(':')
+            permitted = str(actor)==setting(db,'owner') and (
+                not markup or decisions.pending(db, work.get(db, uid), run))
     if not permitted:
         with db:
             db.execute('UPDATE outbox SET delivered=1 WHERE id=?', (report_id,))
@@ -40,6 +50,8 @@ def deliver_one(db, api):
     previous = db.execute('SELECT message_id FROM message_handles WHERE recipient=? AND message_key=?',
                           (actor, key)).fetchone() if key else None
     payload = {'chat_id': actor, 'text': text, 'link_preview_options': {'is_disabled': True}}
+    if reply_to:
+        payload['reply_parameters'] = {'message_id':reply_to, 'allow_sending_without_reply':False}
     if markup:
         payload['reply_markup'] = markup
     message_id = None
@@ -60,7 +72,7 @@ def deliver_one(db, api):
         if isinstance(result, dict) and type(result.get('message_id')) is int:
             message_id = result['message_id']
     except TelegramError as error:
-        if error.code != 403:
+        if error.code != 403 and not (reply_to and error.code == 400):
             raise
         # One recipient blocking the bot must not stop everyone else's gateway.
         result = None

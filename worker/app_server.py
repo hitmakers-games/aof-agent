@@ -6,6 +6,8 @@ import threading
 import time
 
 from gateway.redaction import redact
+from telegram.storage import setting
+from worker.sessions import Idle, pool
 from worker.run import TaskError, TaskCancelled, terminate, MAX_EVENT_BYTES, MAX_EVENTS_BYTES
 
 
@@ -92,13 +94,40 @@ class Client:
 
 def run(command, environment, root, model, effort, prompt, timeout=3600,
         cancelled=None, followups=None, accepted=None, released=None, progress=None, output_schema=None, interim=None,
-        responding=None, review_qa=None):
-    client = Client(command, environment)
+        responding=None, review_qa=None, session=None):
+    persistent = bool(session and session.can_persist(environment))
+    thread = setting(session.db, session.key) if persistent else None
+    cached = pool.take(session, thread, model, effort) if session and not session.work_id else None
+    client = cached.client if cached else Client(command, environment)
+    token = cached.token if cached else session.token if session else None
+    keep = False
+    bound = False
     try:
-        client.request('initialize', {'clientInfo': {'name': 'aof_agent', 'title': 'AOF Agent', 'version': '1'}})
-        client.send({'method': 'initialized', 'params': {}})
-        thread = client.request('thread/start', {'cwd': str(root), 'model': model,
-            'approvalPolicy': 'never', 'ephemeral': True})['thread']['id']
+        if cached:
+            client.bytes_read = 0
+            if session.continuation and session.instructions == cached.instructions:
+                prompt = session.continuation
+        else:
+            client.request('initialize', {'clientInfo': {'name':'aof_agent','title':'AOF Agent','version':'1'}})
+            client.send({'method':'initialized','params':{}})
+            options = {'cwd':str(root), 'model':model, 'approvalPolicy':'never'}
+            if thread:
+                try:
+                    resumed = client.request('thread/resume', dict(options, threadId=thread, excludeTurns=True))
+                    if resumed['thread']['id'] != thread:
+                        raise TaskError('Unexpected Codex thread')
+                except RequestRejected as error:
+                    if 'no rollout found' not in str(error).lower():
+                        raise
+                    thread = None
+            if not thread:
+                thread = client.request('thread/start', dict(options, ephemeral=not persistent))['thread']['id']
+        if cancelled and cancelled():
+            raise TaskCancelled('Stopped before model invocation')
+        if session:
+            session.bind(token)
+            bound = True
+        reusable = persistent and not session.work_id
         parameters = {'threadId': thread, 'input': [{'type': 'text', 'text': prompt}], 'effort': effort}
         if output_schema:
             parameters['outputSchema'] = output_schema
@@ -117,7 +146,7 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
             if followups:
                 messages = followups()
                 if messages:
-                    text = '\n\n'.join(message['text'] for message in messages)
+                    text = '\n\n'.join(redact(message['text']) for message in messages)
                     try:
                         client.request('turn/steer', {'threadId': thread, 'expectedTurnId': turn,
                             'input': [{'type': 'text', 'text': text}]}, timeout=30)
@@ -128,7 +157,12 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
                         interim_budget = 1
             value = client.notifications.pop(0) if client.notifications else client.receive()
             method, params = value.get('method'), value.get('params', {})
+            if params.get('threadId', thread) != thread or params.get('turnId', turn) != turn:
+                continue
             if method == 'item/started':
+                # Retire shells at the end of their request, including background commands.
+                if params.get('item', {}).get('type') == 'commandExecution':
+                    reusable = False
                 item = params.get('item', {})
                 if responding and item.get('type') == 'agentMessage' and item.get('phase') == 'commentary':
                     responding()
@@ -169,10 +203,19 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
                         turn = client.request('turn/start', repair, timeout=min(60, remaining))['turn']['id']
                         response = ''
                         continue
+                if session:
+                    session.finish(token, thread if persistent else None)
+                    bound = False
+                    if reusable:
+                        pool.save(session.key, Idle(client, thread, token, model, effort, session.instructions))
+                        keep = True
                 return response
             elif method == 'error' and not params.get('willRetry', False):
                 error=params.get('error',{})
                 raise TaskError(redact(error.get('message',params.get('message','Codex failed')))[:1000])
         raise TaskError('Codex turn timed out; workspace preserved')
     finally:
-        client.close()
+        if not keep:
+            client.close()
+        if bound:
+            session.finish(token)

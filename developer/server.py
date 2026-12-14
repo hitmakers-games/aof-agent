@@ -14,7 +14,7 @@ from developer.session import workspace
 from gateway import access
 from gateway.redaction import redact
 from telegram.history import read,chats
-from telegram.storage import connect,put
+from telegram.storage import connect,put,setting
 
 
 def schema(properties,required=()):
@@ -23,6 +23,7 @@ def schema(properties,required=()):
 
 STRING={'type':'string'}
 TOOLS=[
+    {'name':'inspect_media','description':'Open an image or clip in this workspace for the duration of this session. Supply a Telegram message_id and optional index, or a Jira issue and attachment_id. Use view_image on images and ffmpeg on videos.','inputSchema':schema({'issue':STRING,'attachment_id':STRING,'message_id':{'type':'integer'},'index':{'type':'integer','minimum':0}})},
     {'name':'source','description':'Browse application source directories or read a source file on develop. Omit path to list the source root.','inputSchema':schema({'repository':{'enum':['aof-front','aof-back'],'type':'string'},'path':STRING,'line':{'type':'integer','minimum':1}},['repository'])},
     {'name':'settings','description':'Admin only: change the shared model or reasoning level, or pause/resume work.','inputSchema':schema({'action':{'type':'string','enum':['model','reasoning','pause','resume']},'value':STRING},['action'])},
     {'name':'work','description':'The shared work queue. Use start only when the user explicitly requests queued or background work. Ordinary conversation and direct development do not require a task. Reuse reference for an existing Jira/Telegram task. Delete hides a closed local queue item while retaining its record and audit history; it never deletes an external Jira issue. Only set notify when asked for reports. Watch/unwatch subscribes this chat to a task, mine, all (admin), or jira; minutes=0 means changes only. Status includes the saved result. Background tasks use progress with a short description at meaningful stages.','inputSchema':schema({'action':{'type':'string','enum':['start','list','status','cancel','delete','watch','unwatch','progress']},'reference':STRING,'title':STRING,'description':STRING,'repositories':{'type':'array','items':STRING},'notify':{'type':'boolean'},'topic':{'type':'string','enum':['mine','all','jira']},'minutes':{'type':'integer','minimum':0,'maximum':1440},'events':{'type':'string','enum':['changes','finished']},'delivery':{'type':'string','enum':['answer','changes','published','deployed']}},['action'])},
@@ -40,16 +41,55 @@ TOOLS=[
     {'name':'telegram_history','description':'Read/search all retained Telegram messages, including unmentioned group messages. Administrators may select any connected chat. Use next_before_message_id to page through older messages without a fixed total limit.','inputSchema':schema({'chat_id':{'type':'integer'},'query':STRING,'limit':{'type':'integer','minimum':1,'maximum':150},'before_message_id':{'type':'integer'}})}]
 
 
+GROUP_TOOLS = {'health','source','git','memory','work','jira','telegram_history','inspect_media','capabilities'}
+
+
 class Developer:
     def __init__(self):
         self.actor=int(os.environ['AOF_MCP_ACTOR']);self.chat=int(os.environ['AOF_MCP_CHAT'])
         self.db=connect('/unused')
         self.work_id=os.environ.get('AOF_MCP_WORK') or None
+        self.jira_run=os.environ.get('AOF_MCP_JIRA_RUN')
         self.root=workspace(self.actor,self.chat,self.work_id)
         self.repositories=None;self.jira=None;self.kubernetes=None
 
+    def active_request(self):
+        token = os.environ.get('AOF_MCP_SESSION')
+        if not token:
+            return os.environ.get('AOF_MCP_REQUEST','0')
+        request = setting(self.db, 'codex-active:'+token)
+        if (not request or access.role(self.db, self.actor) != os.environ['AOF_MCP_ROLE']
+                or not self.db.execute("""SELECT 1 FROM inbox WHERE update_id=? AND requested_by=?
+                    AND chat_id=? AND status='running' AND cancel_requested=0""",
+                    (int(request), self.actor, self.chat)).fetchone()):
+            raise ValueError('This conversation request is no longer active.')
+        return request
+
     def call(self,name,args):
+        if self.jira_run:
+            from developer import assignment
+            return assignment.call(self, name, args)
+        request = self.active_request()
         access.require(self.db,self.actor,'viewer')
+        if self.chat < 0:
+            access.require(self.db,self.actor,'developer')
+            if name not in GROUP_TOOLS:
+                raise ValueError('This tool is only available in private conversations.')
+            if name=='capabilities':
+                return {'tools':sorted(GROUP_TOOLS),'workspace':str(self.root),
+                        'work':'shared task status','jira':'read','git':'application repositories'}
+            if name=='work':
+                from gateway import work
+                if args.get('action')=='list':
+                    return {'queue':work.listing(self.db,self.actor,shared_only=True)}
+                if args.get('action')!='status' or work.require_item(
+                        self.db,self.actor,args.get('reference'))['visibility']!='shared':
+                    raise ValueError('Only shared task status is available here.')
+            if ((name=='memory' and args.get('action')!='read')
+                    or (name=='jira' and args.get('action') not in {'get','search','transitions'})
+                    or (name=='git' and (args.get('task') or args.get('repository') not in APPLICATION_REPOS))
+                    or (name=='telegram_history' and args.get('chat_id',self.chat)!=self.chat)):
+                raise ValueError('This operation is outside the current group workspace.')
         if name=='source':
             from developer.source import read
             return read(**args)
@@ -76,9 +116,9 @@ class Developer:
             with self.db:
                 if args['action']=='start':
                     from gateway.models import for_request
-                    selected=for_request(self.db,os.environ.get('AOF_MCP_REQUEST','0'),self.chat)
+                    selected=for_request(self.db,request,self.chat)
                     return execute(self.db,self.actor,self.chat,model_options=selected,
-                        request_id=os.environ.get('AOF_MCP_REQUEST'),**args)
+                        request_id=request,**args)
                 return execute(self.db,self.actor,self.chat,**args)
         if name=='memory':
             access.require(self.db,self.actor,'operator')
@@ -90,7 +130,6 @@ class Developer:
             access.require(self.db,self.actor,'admin')
             return remember(args.get('text',''),args.get('repository'),args.get('path'))
         if name=='health':
-            from telegram.storage import setting
             result={'chat':('degraded' if setting(self.db,'engine_state')=='degraded' else 'online') if time.time()-float(setting(self.db,'engine_heartbeat','0'))<180 else 'offline',
                     'background':'online' if time.time()-float(setting(self.db,'coding_heartbeat','0'))<180 else 'offline',
                     'active_tasks':self.db.execute("SELECT count(*) FROM work_items WHERE state IN ('queued','running','cancelling')").fetchone()[0]}
@@ -109,6 +148,9 @@ class Developer:
                     'telegram':'connected conversation history available to permitted roles','pull_requests':'git.create_pr for a pushed task branch, subject to repository publishing permissions',
                     'permissions':'admin: full control; developer: application development; viewer: read application source'}
         access.require(self.db,self.actor,'operator')
+        if name=='inspect_media':
+            from developer.media import inspect_media
+            return inspect_media(self,args)
         if name in {'self_deploy','terraform'}:
             access.require(self.db,self.actor,'admin')
             from operations.client import execute
@@ -124,7 +166,7 @@ class Developer:
                 selected_work=item['id']
             result=execute(self.actor,self.chat,work_id=selected_work,**values)
             if name=='self_deploy' and result.get('state')=='queued':
-                with self.db:put(self.db,'request-operation:'+os.environ.get('AOF_MCP_REQUEST','0'),result['id'])
+                with self.db:put(self.db,'request-operation:'+request,result['id'])
         elif name=='git':
             if args.get('action') != 'list' and args.get('repository') not in APPLICATION_REPOS:
                 access.require(self.db,self.actor,'admin')
@@ -138,20 +180,19 @@ class Developer:
             if self.repositories is None or self.repositories.root!=root:self.repositories=Repositories(root)
             result=self.repositories.execute(**args)
             from developer import artifacts
-            request=os.environ.get('AOF_MCP_REQUEST','0')
             if args['action']=='checkout':artifacts.checkout(self.db,request,args['repository'],self.repositories.root/args['repository'])
             if args['action']=='push':artifacts.published(self.db,request,args['repository'],self.repositories.root/args['repository'])
         elif name=='jira':
             if self.jira is None:self.jira=Jira()
             if args.get('action') in {'create','comment'}:
                 from developer.effects import once
-                result=once(self.db,os.environ.get('AOF_MCP_REQUEST','0'),'jira.'+args['action'],args,lambda:self.jira.execute(**args))
+                result=once(self.db,request,'jira.'+args['action'],args,lambda:self.jira.execute(**args))
             else:result=self.jira.execute(**args)
         elif name in {'jira_attachment','jira_upload'}:
             from developer import media
             if self.jira is None:self.jira=Jira()
             if name=='jira_attachment':
-                result=media.send(self.db,self.jira,self.chat,os.environ.get('AOF_MCP_REQUEST','0'),args)
+                result=media.send(self.db,self.jira,self.chat,request,args)
             else:result=media.upload(self.db,self.jira,self.chat,args)
         elif name=='kubernetes':
             if args.get('action') in {'apply','delete','patch','scale','restart','exec'}:
@@ -187,6 +228,11 @@ def main():
                     tool for tool in TOOLS if
                     (role == 'developer' and tool['name'] not in {'settings','self_deploy','terraform'}) or
                     (role == 'viewer' and tool['name'] in {'source','health','capabilities'})]
+                if developer.jira_run:
+                    from developer import assignment
+                    visible = assignment.tools(TOOLS, bool(setting(developer.db,'maintenance:'+developer.jira_run)))
+                elif developer.chat < 0:
+                    visible = [tool for tool in visible if tool['name'] in GROUP_TOOLS]
                 result={'tools':visible}
             elif method=='tools/call':
                 try:

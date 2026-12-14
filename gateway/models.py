@@ -5,7 +5,7 @@ from gateway import access
 from telegram.storage import put, setting
 
 
-DEFAULT = {'model': 'gpt-6.1-sol', 'effort': 'medium'}
+DEFAULT = {'model': 'gpt-6.3-astra', 'effort': 'medium'}
 def selected(db, chat_id):
     # Carry forward the owner's preference when upgrading from per-chat settings.
     # A group's old override must never become the shared developer preference.

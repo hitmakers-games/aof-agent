@@ -10,11 +10,14 @@ from coding.config import BASES, branch, task_directory
 from worker.run import TaskError
 
 
-def run(args, cwd=None, token=None, timeout=180, data=None, binary=False):
+def run(args, cwd=None, token=None, timeout=180, data=None, binary=False, *, index=None):
     env = {key: value for key, value in os.environ.items()
            if key in {'PATH', 'LANG', 'SSL_CERT_FILE'}}
     env.update(GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null',
                GIT_ALLOW_PROTOCOL='https:file', GIT_LFS_SKIP_SMUDGE='1', GIT_OPTIONAL_LOCKS='0')
+    env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    if index is not None:
+        env['GIT_INDEX_FILE'] = str(index)
     if token:
         env['AOF_GIT_TOKEN'] = token
         env['GIT_ASKPASS'] = '/opt/aof-agent/coding/askpass.sh'

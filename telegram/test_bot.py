@@ -34,6 +34,12 @@ class BotTests(unittest.TestCase):
             bot.access.configure_admin(self.db, '123')
         self.handle(message(1, '/start'))
 
+    def test_help_shows_status_with_an_optional_issue_key(self):
+        self.pair()
+        self.handle(message(2, '/help'))
+        reply = self.db.execute('SELECT text FROM outbox ORDER BY id DESC LIMIT 1').fetchone()[0]
+        self.assertIn('/status AOF-123',reply)
+
     def test_public_commands_and_private_membership_round_trip(self):
         self.pair()
         stranger = 456

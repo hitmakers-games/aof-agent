@@ -6,6 +6,152 @@ and image definitions live here. Kubernetes/Helm/Terraform definitions live in
 `k8s/agent-*` and `k8s/selectel`. Both repositories use `master`.
 Temporary files and running containers are never the source of an implementation.
 
+## Jira assignments
+
+`worker.background` polls the configured Jira account every minute. The AOF
+coding chart sets `AOF_JIRA_AUTOSTART` through `jiraAutoStart`. With it enabled,
+open issues assigned to the service account, including existing pending issues,
+enter the same serial queue as other work. Explicit pauses, holds and coding
+disablement still apply. The configured Jira `accountId` must match the assignee.
+Set the flag to false for intake only. Run a single listener during rollout.
+
+Automatic runs verify the live assignment and scope before starting and before
+reporting readiness. They use a task workspace, the Jira key as branch and a
+dedicated tool set. The shell runs offline. Authenticated tools can fetch
+application repositories, knowledge and issue media. With ordinary intake the
+verified working copy stays local. The separate Docker PR workflow below returns
+PR URLs through `work.status`. Neither workflow merges, transitions Jira or deploys.
+
+### Requests from another agent
+
+Use the same Jira listener. Bot-to-bot Telegram messages stay disabled.
+The optional `agentDelegates` object in the mounted Jira credentials maps
+dedicated Jira **creator account IDs** to independent grants. An absent or empty
+map disables delegation. Example with fictional IDs
+
+```json
+{
+  "agentDelegates": {
+    "engineering-agent-id": ["develop"],
+    "release-agent-id": ["deploy"]
+  }
+}
+```
+
+Use dedicated accounts. A shared login cannot distinguish two agents. The
+developer's own Jira account cannot delegate to itself. Do not put credentials
+or permissions in issue descriptions. Assign the prepared issue to the
+developer service account with automatic intake enabled.
+
+| Grant | Request | Result |
+|---|---|---|
+| `develop` | Title `[aof-agent] Improve status reporting`, with evidence and acceptance criteria in the description | The worker checks out `aof-agent` on the issue branch, runs tests offline on its exact Git tree and opens a PR to `master`. |
+| `deploy` | After review and merge, create a **new** issue titled `[aof-agent] deploy <40-character master SHA>`. Before assigning, repeat that exact title in a single plain-text comment as the creator. | The controller checks both the author and last editor of the final comment, tests the current remote master, verifies the assignment again and launches the detached deployment. |
+
+An agent can have both grants. Development never merges or deploys. The model
+gets knowledge reads and progress updates beside its offline shell. Sensitive
+controls require the owner's private decision. The GitHub App needs contents
+and pull requests write on `aof-agent`. The test sandbox uses bubblewrap and
+runs the Python component suites except VPN and the separate PostgreSQL suites.
+
+Deployment uses no model turn. It packages clean remote masters without pushing
+any checkout, requires read access to `aof-infra`, and reserves one operation per
+issue and commit. Once submitted, inspect the operation before retrying.
+The existing deployment controller handles database preflight, the scoped
+Terraform plan, readiness checks, rollback on rollout failure and private owner
+notifications. Never use an issue comment to infer a deployment of a newer SHA.
+Enabling delegation requires the new worker and controller image first.
+
+### Automatic game PRs in local Docker
+
+Use the full worker runtime (Codex 0.177.4) with `AOF_JIRA_AUTOSTART=true`,
+`AOF_LOCAL_PREVIEW=true` and `AOF_JIRA_PULL_REQUESTS=true` on a dedicated
+background worker. The GitHub App needs contents and pull requests write on
+the game repositories. Keep Docker access outside the worker. Use a single Jira
+listener. Existing assigned issues can enter its queue.
+
+On the Docker host with the preview package dependencies and Chromium installed,
+run the following from the agent checkout. The worker name, private output
+directory and trusted cache are deployment inputs.
+
+```sh
+python3 preview/local.py "$worker" "$private_directory" \
+  --template ../aof-infra/ops/agent-preview --cache "$offline_cache"
+```
+
+The cache holds an offline Maven `repository/`, a Java `classpath` argument
+file for /app/classes and /m2, the matching `back/pom.xml`, and the frontend
+package.json, package-lock.json and node_modules under `front/`. Use the same
+UID as the Compose build user. A dependency change requires a matching cache.
+The runner creates a private Compose project for each task with a generated
+password and a temporary, empty PostgreSQL database. The source export is
+checked against Git blob hashes. Only the game gateway binds localhost:8080.
+The sandboxed Chromium controller listens on loopback port 9180. Build requests
+use a private socket inside the worker. Tickets cannot select a database, shell
+command, external URL or Docker mount. The runner rotates its own game services
+serially and retains per-task data and recordings for explicit cleanup. To
+use one previously prepared isolated project, omit both template and cache and
+pass its directory instead. This pins the runner to one work item.
+
+For a game PR the agent checks out both repositories. Use `preview.build`,
+`open`, interactions and `finish` on the changed game. The optional `manual`
+action opens the real hero help panel on a synthetic trial. It bypasses shop
+navigation and proves nothing about purchasing. For sensitive work also check
+persisted outcomes, rollback, access and retries. The controller checks source
+identity, interaction, recording and reported QA. The agent must judge whether
+the behavior satisfies the ticket. New edits invalidate prior game evidence.
+
+Only changed aof-front and aof-back trees are published. Ordinary tasks target
+develop. RELEASE FIXING uses test, or test_en for its label or a separate
+`Target: test_en` line. The controller checks the target SHA, reviewed workflow
+blobs and Jira assignment before publication, preserves conflicting branches,
+verifies PR metadata and keeps partial links on failure. Review starts on the PR.
+
+Each automatic PR attempt reads current AOF product guidance and reports its
+risk. The model judges the consequences. Routine and high-risk technical fixes
+proceed independently. A critical product choice pauses just that issue in
+`awaiting_decision`. The owner receives the evidence, downside, proposal and
+tradeoff in a private Telegram message. Use `/status AOF-123` there to refresh
+expired buttons. Declining stops this scope. Change the Jira scope to reassess.
+Approval queues the same workspace under Jira permissions for the next attempt.
+The worker checks the assignment, scope, target and Jira evidence again and
+requires fresh game verification. The owner receives verified PR links privately.
+These actions never merge, deploy or approve changes to a shared database.
+
+The separate Kubernetes browser below does not provision builds and cannot issue
+local build evidence. Leave automatic PRs disabled there until a trusted builder
+is available.
+
+## Game previews
+
+The optional `preview` tool connects an active Jira attempt to a separately
+provisioned game. Leave `previewDomain` empty until the environment exists.
+The executor cannot create Kubernetes resources or choose a destination URL
+through this tool.
+
+Build the separate browser image using `preview/Dockerfile` with `preview/`
+as its build context. Run as a non-root user with the Chromium sandbox available. Give it
+`AOF_PREVIEW_RUN` (the 32-character coding run ID), an isolated game at
+`http://localhost:8080`, synthetic data and no credentials or external egress.
+The default control listener is loopback. For Kubernetes use
+`aof-infra/k8s/agent-preview` with immutable frontend, backend, browser and
+PostgreSQL image digests. The chart requires native sidecars, enforced network
+policy and an isolated namespace. If RuntimeDefault blocks the browser sandbox,
+set `browserSeccompProfile` to an approved node-local profile that supports
+Chromium's namespace creation and chroot. The browser always runs with its sandbox
+enabled and all container capabilities dropped. The service is named `preview-<run>` in
+`aof-previews`, with pod label `app.kubernetes.io/component=preview-browser`.
+Route internal port 9180 to the browser. At the authenticated HTTPS host
+`preview-<run>.<previewDomain>` serve the game and route only the exact path
+`/recording.webm` to the browser. Never expose the control endpoint externally.
+
+Open a desktop or mobile viewport, inspect PNGs, click, wait or reload, and
+finish within three minutes. `work.status` includes the links after the
+current attempt reaches review. The browser keeps the last completed recording
+in memory until the next recording finishes or the preview stops. The link
+is for that attempt. A separate provisioner must build the matching revision,
+verify the authenticated routes and keep the preview available through review.
+
 ## Telegram access
 
 Set the `admin-id` key in the mounted Telegram Secret to the administrator's numeric
@@ -13,7 +159,10 @@ Telegram user ID alongside `token`. The gateway requires this key at startup.
 The first rollout of this policy, or changing that ID, starts a new access list.
 Restarts with the same ID preserve grants. In a private chat the admin can use
 `/grant ID viewer`, `/grant ID developer`, `/users`, and `/revoke ID`.
-An unknown user can obtain their own ID with `/whoami`. Group chats are silent.
+An unknown user can obtain their own ID with `/whoami`. Groups are silent by
+default. Set `groupIds` in the Telegram chart to allow developer and admin
+requests addressed by @username or a direct reply. The gateway ignores other
+bots, mixed mentions, ambient conversation and group commands.
 Access commands, help, and status run directly in the Telegram gateway.
 The shared Helm chart is in `aof-infra/k8s/agent-telegram`; the AOF release uses
 `aof-values.yaml`. Another bot uses a distinct release, token, admin ID, and
@@ -48,8 +197,10 @@ after restart. See `operations/runner.py` for deployment recovery.
 
 ## Instructions and configuration
 
-- `agent/identity.md`, `agent/requirements.md`, `agent/memory.md` are authoritative
-  shared Markdown. `gateway/agent_memory.py` refreshes a runtime cache from `master`,
+- The developer loads `identity.md`, `requirements.md` and `memory.md` from
+  `agent/developer/`. The three files directly under `agent/` remain unchanged
+  for older running images. `gateway/agent_memory.py` refreshes a separate
+  developer cache from `master`,
   falling back to the image's version during outages. Project knowledge lives in
   `hitmakers-games/md-common` and `hitmakers-games/md-aof` on `master`. Their README
   indexes are cached independently; failed refreshes retain the last index with an
@@ -59,7 +210,7 @@ after restart. See `operations/runner.py` for deployment recovery.
   Owner-maintained documents are read-only. Structured edits use the Git tool.
   Private history stays separate; knowledge documents never grant permissions.
 - `coding/prompt.py`, `worker/chat.py` and `worker/background.py` construct prompts.
-- The [AOF workspace rules index](agent/memory.md#правила-workspace-для-задач-aof)
+- The [AOF workspace rules index](agent/developer/memory.md#правила-workspace-для-задач-aof)
   routes work to topic guides in [agent/rules/](agent/rules/). These are the
   Kubernetes versions of the workspace AGENTS.md, topic notes and project skill
   workflows. All worker images copy them to `/opt/aof-agent/agent/rules/`. The
@@ -96,10 +247,36 @@ not agent-owned source. Their installation is defined in `worker/Dockerfile`.
 Other tool versions/install steps are in `worker/install-tools.sh`. No credentials,
 raw conversations, database dumps or account files belong in Git.
 
+## Conversation continuity
+
+The chat worker keeps up to two idle Codex clients for five minutes. Follow-ups
+in the same chat from the same person and role can reuse a client. A shell turn
+retires its process. Task attempts always start a new process with the current
+tool permissions. Both paths can resume the saved Codex thread. A change of
+role or revocation separates subsequent sessions. The tool server checks the
+active inbox request on each chat call, including after a warm handoff.
+
+PostgreSQL holds thread references, the inbox, task attempts and compact excerpts.
+Codex stores the transcripts on the account volume. All workers mounting that
+volume need the updated sandbox policy before recording threads. The startup
+check tests both transcript files and SQLite sidecars. Monitor free space.
+When free space reaches the smaller of 20% or 256 MiB, new turns use temporary
+threads. Existing files are retained.
+
+The worker retrieves earlier messages by issue key or keywords in the current
+chat and refreshes visible work status. A short follow-up can inherit the last
+issue discussed by that sender. The last four holds and four other reminders
+are heuristic excerpts in English or Russian. They cannot authorize operations.
+Only queue state enforces a task hold. Missing transcripts and interrupted turns
+fall back to the saved evidence. An interrupted write is never retried automatically.
+Jira retries receive up to four previous results from the same work item, with
+scope changes marked. No separate search service or database migration is needed.
+
 ## Builds and checks
 
-`worker/Dockerfile` builds the full runtime; `worker/app.Dockerfile` updates application
-code on a pinned runtime. Telegram, coding and database images have their own
+Use `worker/Dockerfile` for this release. It installs the required Codex runtime
+and is the default for self-deployment. The old code-only `worker/app.Dockerfile`
+uses a prior base and cannot upgrade Codex. Telegram, coding and database images have their own
 Dockerfiles. Application images copy whole source directories so adding a module
 cannot silently omit it from another service. `.dockerignore` excludes tests,
 bytecode, local environments and Git metadata. Runtime dependencies still come from
@@ -114,7 +291,7 @@ the affected checks before asking for review. A background code task that claims
 completion with an empty check report or outstanding required checks gets one
 internal follow-up in the same thread. The isolated executor also gives the worker
 a repair attempt when independent verification fails. Both use the original
-workspace and deadline. Human approvals still apply to sensitive edits and UI acceptance.
+workspace and deadline. In automatic game PR delivery, review follows verified publication.
 
 Select component suites to run in isolated processes:
 
@@ -130,8 +307,13 @@ database; never point them at the live service. A successful test run or pushed
 commit does not prove deployment. Deployment is a separate, explicitly authorized
 operation and completes only when its detached result succeeds.
 
-Group conversations choose text, a sparse reaction, or silence. Queued/running group
-messages never trigger typing; text delivery emits typing only once text is ready.
+Use the full worker image for FFmpeg. The `inspect_media` tool opens images and
+clips up to 20 MiB in a temporary session directory. The agent can inspect
+timestamped frames with FFmpeg and the image viewer. A new installation defaults
+to GPT-6.3 Astra. Saved model settings take precedence.
+
+Group conversations choose a threaded text reply, a sparse reaction, or silence.
+Group messages never trigger typing.
 Reaction-only model responses use `[[REACT:👍]]` (see `telegram/reactions.py`). The
 original Telegram message ID is retained in PostgreSQL settings as
 `telegram-source:<update_id>`; batched responses react to the original request.

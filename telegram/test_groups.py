@@ -53,3 +53,56 @@ class GroupTests(unittest.TestCase):
         refresh_typing(self.db, api)
         self.assertTrue(deliver_one(self.db, api))
         api.call.assert_not_called()
+
+
+class AddressedGroupTests(unittest.TestCase):
+    def setUp(self):
+        import os
+        from unittest.mock import patch
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.db = connect(Path(temp.name)/'group.db')
+        self.addCleanup(self.db.close)
+        env = patch.dict(os.environ,TELEGRAM_GROUP_IDS='-100,-200',TELEGRAM_CONVERSATION_ENABLED='true')
+        env.start()
+        self.addCleanup(env.stop)
+        with self.db:
+            put(self.db,'owner',123)
+            put(self.db,'bot_id',777)
+            put(self.db,'bot_username','DevBot')
+            access.grant(self.db,123,456,'developer')
+        self.uid=0
+
+    def send(self,text,actor=456,chat=-100,bot=False,reply=None):
+        self.uid+=1
+        handle_update(self.db,{'update_id':self.uid,'message':{
+            'message_id':self.uid+100,'text':text,'chat':{'id':chat,'type':'supergroup'},
+            'from':{'id':actor,'is_bot':bot},'reply_to_message':reply}})
+
+    def test_only_direct_requests_in_approved_groups_are_saved(self):
+        self.send('давай')
+        self.send('@OtherBot проверь')
+        self.send('@DevBot проверь',bot=True)
+        self.send('@DevBot проверь',actor=999)
+        self.send('@DevBot проверь',chat=-300)
+        self.send('/grant@DevBot 99 developer',actor=123)
+        self.send('@DevBot @OtherBot проверь')
+        self.send('да',reply={'from':{'id':888,'is_bot':True}})
+        self.assertEqual(self.db.execute('SELECT count(*) FROM telegram_messages').fetchone()[0],0)
+        self.send('Проверь, пожалуйста',reply={'from':{'id':777,'is_bot':True},'text':'AOF-12'})
+        self.assertEqual(self.db.execute('SELECT chat_id,requested_by FROM inbox').fetchall(),[(-100,456)])
+
+    def test_reply_targets_original_message_and_checks_access_at_send(self):
+        from gateway import tasks
+        api=Mock()
+        self.send('@DevBot проверь')
+        tasks.finish(self.db,self.uid,'Проверил')
+        deliver_one(self.db,api)
+        api.call.assert_called_once()
+        self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'],101)
+        self.assertEqual(api.call.call_args.kwargs['chat_id'],-100)
+        self.send('@devbot еще раз')
+        tasks.finish(self.db,self.uid,'Готово')
+        with self.db: access.revoke(self.db,123,456)
+        deliver_one(self.db,api)
+        api.call.assert_called_once()

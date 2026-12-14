@@ -80,6 +80,7 @@ def grant(db, actor, target, target_role):
 
 
 def stop_authorized_work(db, target):
+    put(db, f'access-epoch:{target}', uuid.uuid4().hex)
     db.execute('UPDATE outbox SET delivered=1 WHERE delivered=0 AND (chat_id=? OR authorized_by=?)', (target,target))
     db.execute('UPDATE callback_tokens SET used=1 WHERE recipient=?', (target,))
     db.execute("UPDATE task_drafts SET state='cancelled' WHERE actor_id=? AND state='proposed'", (target,))

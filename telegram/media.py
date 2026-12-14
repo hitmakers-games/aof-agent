@@ -65,10 +65,13 @@ def references(message):
     photos=message.get('photo') or []
     if photos:
         files.append({**photos[-1], 'filename':'screenshot-'+str(message['message_id'])+'.jpg'})
+    if message.get('video'):
+        video=message['video']
+        files.append({**video,'filename':video.get('file_name',f"clip-{message['message_id']}.mp4")})
     document=message.get('document')
     if document:
         files.append({**document,'filename':document.get('file_name','attachment')})
-    return [{k:f[k] for k in ('file_id','filename','file_size') if k in f} for f in files]
+    return [{k:f[k] for k in ('file_id','filename','file_size','mime_type','duration') if k in f} for f in files]
 
 
 def retain(db,message):
@@ -85,4 +88,5 @@ def context(message):
         message=reply
         files=references(reply)
     if not files: return ''
-    return '\nTelegram attachments: '+json.dumps({'message_id':message['message_id'],'files':files})+'\nUse jira_upload to attach these files to the requested Jira issue.'
+    metadata = [{k:v for k,v in f.items() if k != 'file_id'} for f in files]
+    return '\nTelegram attachments: '+json.dumps({'message_id':message['message_id'],'files':metadata})+'\nUse inspect_media to examine them. Use jira_upload only when asked to attach them to a Jira issue.'

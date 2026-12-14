@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import time
 
-from gateway import access
+from operations.delegated import authorize
 from gateway.redaction import redact
 from operations import archive, jobs, terraform
 from operations.client import directory
@@ -85,7 +85,7 @@ def build(db, kube, request):
 
 
 def execute(db, kube, request):
-    access.require(db,request['actor'],'admin')
+    authorize(db,request)
     target = directory(request.get('plan_id') or request['id'])
     if request['action']!='apply':
         with open('/source/infra.tar.gz','rb') as source:
@@ -111,7 +111,7 @@ def execute(db, kube, request):
         plan = json.loads((target/'status.json').read_text())
     save(db,request,'restarting')
     wait_for_conversation(db)
-    access.require(db,request['actor'],'admin')
+    authorize(db,request)
     save(db,request,'applying')
     try:
         terraform.apply(root,env,plan['plan_sha256'])

@@ -25,6 +25,13 @@ class ConversationTests(unittest.TestCase):
         with patch('gateway.tasks.time.time',return_value=at):
             return tasks.claim(self.db,'model')
 
+    def test_recent_followup_has_shorter_batch_window(self):
+        with self.db:
+            put(self.db,'chat-recent:10:10',95)
+        self.enqueue(1,'Status?')
+        self.assertIsNone(self.claim(at=100.1))
+        self.assertEqual(self.claim(at=100.5)['update_id'],1)
+
     def test_fast_correction_is_one_turn_and_waits_for_batch(self):
         self.enqueue(1,'Remove local tasks')
         self.enqueue(2,'Except AOF-3248',at=101)

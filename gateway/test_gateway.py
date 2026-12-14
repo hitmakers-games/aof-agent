@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import subprocess
 import sys
@@ -66,7 +67,7 @@ class GatewayTests(unittest.TestCase):
         self.command(1, "/ask pending")
         self.command(2, "/health feature")
         tasks.claim(self.db, "model")
-        with connect(self.path) as reopened:
+        with closing(connect(self.path)) as reopened:
             tasks.recover(reopened, "model")
             self.assertEqual(tasks.task(reopened, 1)["status"], "interrupted")
             self.assertIsNone(tasks.claim(reopened, "model"))

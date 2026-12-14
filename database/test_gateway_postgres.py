@@ -54,16 +54,50 @@ class GatewayPostgresTests(unittest.TestCase):
         self.assertEqual(errors,[])
         return results
 
-    def prepare_batch(self):
+    def create_batch(self, recipient):
         with self.db:
+            put(self.db, f'watch:{recipient}', 'on')
             for number in range(1,11):
-                work.create(self.db,123,f'Task {number}','Details',shared=True)
+                work.create(self.db,123,f'Task {number}','Details',shared=True,notify=True)
+
+    def prepare_batch(self, recipient=123):
+        self.create_batch(recipient)
         notices.flush(self.db,time.time()+31)
         row=self.db.execute('SELECT reply_markup,message_key FROM outbox').fetchone()
         import json
         with self.db:
-            self.db.execute('INSERT INTO message_handles VALUES (?,?,?)',(123,row[1],42))
+            self.db.execute('INSERT INTO message_handles VALUES (?,?,?)',(recipient,row[1],42))
         return json.loads(row[0])['inline_keyboard'][0][0]['callback_data']
+
+    def test_session_binding_and_recall_survive_connection_replacement(self):
+        import json
+        from gateway import tasks
+        from worker.sessions import Session
+        from telegram.storage import setting
+        with self.db:
+            tasks.enqueue(self.db,44,'Пока не заливай AOF-42',actor=789,chat_id=-74)
+            put(self.db,'chat-ready:44',0)
+            work.create(self.db,None,'Клавиатура','',source='jira',issue_key='AOF-42')
+        self.assertEqual(tasks.claim(self.db,'model')['update_id'],44)
+        session=Session(self.db,789,-74,'developer',44)
+        session.bind(session.token)
+        other=connect()
+        self.addCleanup(other.close)
+        self.assertEqual(setting(other,'codex-active:'+session.token),'44')
+        session.finish(session.token,'saved-thread')
+        tasks.finish(self.db,44,'Проверка клавиатуры не прошла')
+        with self.db:
+            for uid in range(45,60):
+                self.db.execute("""INSERT INTO inbox(update_id,text,status,response,chat_id,requested_by)
+                    VALUES (?,'later','completed','done',-74,789)""",(uid,))
+        self.assertEqual(setting(other,session.key),'saved-thread')
+        self.assertIsNone(setting(other,'codex-active:'+session.token))
+        for query in ('AOF-42','Что с клавиатурой?'):
+            recall=json.loads(prompt_for(other,query,789,-74).split('\n')[-1])['recall']
+            self.assertEqual(recall['reminders'][0]['kind'],'hold')
+            self.assertEqual(recall['work'][0]['issue'],'AOF-42')
+            self.assertEqual(recall['related'][0]['actor'],789)
+        self.assertNotIn('не прошла',prompt_for(other,'AOF-42',789,-75))
 
     def test_concurrent_callback_replay_approves_exact_batch_once(self):
         token=self.prepare_batch()
@@ -77,8 +111,7 @@ class GatewayPostgresTests(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0],2)
 
     def test_concurrent_notification_flush_creates_one_digest(self):
-        with self.db:
-            for number in range(1,11):work.create(self.db,123,f'Task {number}','Details',shared=True)
+        self.create_batch(123)
         self.parallel(lambda db:notices.flush(db,time.time()+31))
         self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0],1)
 
@@ -107,11 +140,11 @@ class GatewayPostgresTests(unittest.TestCase):
 
     def test_denied_batch_rolls_back_all_prior_items(self):
         from telegram.updates import action
-        token=self.prepare_batch()
+        token=self.prepare_batch(789)
         last=self.db.execute('SELECT id FROM work_items ORDER BY id DESC LIMIT 1').fetchone()[0]
         with self.db:
-            self.db.execute("UPDATE work_items SET visibility='private',requester_id=789 WHERE id=?",(last,))
-            response=action(self.db,lambda:buttons.handle(self.db,123,token,42))
+            self.db.execute("UPDATE work_items SET visibility='private',requester_id=123 WHERE id=?",(last,))
+            response=action(self.db,lambda:buttons.handle(self.db,789,token,42))
         self.assertIn('access denied',response)
         self.assertEqual(self.db.execute("SELECT count(*) FROM work_items WHERE state='queued'").fetchone()[0],0)
 
@@ -160,11 +193,50 @@ class GatewayPostgresTests(unittest.TestCase):
         self.assertEqual(sum(result is not None for result in results),1)
         self.assertEqual(self.db.execute('SELECT count(*) FROM coding_runs').fetchone()[0],1)
 
+    def test_jira_assignment_survives_duplicate_poll_claim_and_late_completion(self):
+        from unittest.mock import Mock
+        from coding import queue
+        from gateway import jira_intake
+        from gateway.test_jira_intake import issue
+
+        jira = Mock(config={'projectKey': 'AOF', 'accountId': 'assigned-service'})
+        jira.request.return_value = {'issues': [issue()], 'isLast': True}
+        self.parallel(lambda db: jira_intake.poll(db, jira, auto=True))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM work_items').fetchone(), (1,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM audit_events WHERE action='jira.queued'").fetchone(), (1,))
+        attempts = self.parallel(lambda db: queue.claim(db, jira=True))
+        original, = [item for item in attempts if item]
+        self.assertIsNone(original['approved_by'])
+        self.assertIsNone(original['requester_id'])
+
+        jira.request.return_value = {'issues': [], 'isLast': True}
+        jira_intake.poll(self.db, jira, auto=True)
+        self.assertTrue(queue.cancelled(self.db, original))
+        queue.finish(self.db, original, 'ready_for_review', 'obsolete')
+        self.assertEqual(work.get(self.db, 'AOF-1')['state'], 'cancelled')
+        jira.request.return_value = {'issues': [issue()], 'isLast': True}
+        jira_intake.poll(self.db, jira, auto=True)
+        current = queue.claim(self.db, jira=True)
+        self.assertEqual(current['attempt'], 2)
+        queue.finish(self.db, original, 'ready_for_review', 'late')
+        self.assertEqual(work.get(self.db, 'AOF-1')['state'], 'running')
+        queue.finish(self.db, current, 'checking_jira', 'verified')
+        queue.recover(self.db)
+        jira.execute.return_value = issue()
+        self.parallel(lambda db: jira_intake.poll(db, jira, auto=True))
+        self.assertEqual(work.get(self.db, 'AOF-1')['result'], 'verified')
+        self.assertIsNone(queue.claim(self.db, jira=True))
+        self.assertEqual(self.db.execute('SELECT attempt,phase FROM coding_runs ORDER BY attempt').fetchall(),
+                         [(1, 'cancelled'), (2, 'ready_for_review')])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone(), (0,))
+
     def test_revoke_cancels_coding_and_regrant_does_not_restore_approval(self):
         from coding import queue
         with self.db:
             put(self.db,'coding_enabled',1)
-            item=work.create(self.db,789,'Synthetic code change','Details',repositories=['aof-agent'])
+            with self.assertRaisesRegex(ValueError, 'admin'):
+                work.create(self.db,789,'Synthetic code change','Details',repositories=['aof-agent'])
+            item=work.create(self.db,789,'Synthetic code change','Details',repositories=['aof-front'])
             work.approve(self.db,789,item['id'])
         claimed=queue.claim(self.db)
         with self.db:access.revoke(self.db,123,789)

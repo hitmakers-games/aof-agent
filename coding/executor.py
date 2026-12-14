@@ -18,6 +18,7 @@ def run_checked(args, prompt, root, names, environment, cancelled):
     """Keep independent QA and its repair in the original sandbox and time budget."""
     deadline = time.monotonic() + 1800
     request = prompt
+    previous = ()
     for attempt in range(2):
         if cancelled():
             raise TaskCancelled('Cancelled before verification')
@@ -35,11 +36,12 @@ def run_checked(args, prompt, root, names, environment, cancelled):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TaskError('QA timed out; workspace preserved.')
-            check(root, names, output['commands'], timeout=min(remaining, 120))
+            check(root, names, output['commands'], timeout=min(remaining, 120), previous=previous)
             return output['response']
         except TaskError as error:
             if attempt:
                 raise
+            previous = output['commands']
             request = (prompt + '\nThe previous implementation is already in this workspace. '
                        'Independent QA reported: ' + str(error) + '\nInspect the existing diff, '
                        'reproduce and fix in-scope failures and rerun the affected checks. '

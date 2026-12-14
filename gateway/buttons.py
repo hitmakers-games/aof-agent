@@ -37,7 +37,11 @@ def handle(db, actor, data, message_id, now=None):
     if used:
         return 'Already processed.'
     payload = json.loads(payload)
-    if action in ('register', 'register_run', 'discard'):
+    decision = action in ('risk_yes','risk_no')
+    if decision:
+        from gateway.decisions import respond
+        result = respond(db, actor, payload, action=='risk_yes')
+    elif action in ('register', 'register_run', 'discard'):
         from gateway.drafts import confirm
         result = confirm(db, actor, payload['request'], payload['revision'], action)
     else:
@@ -63,5 +67,5 @@ def handle(db, actor, data, message_id, now=None):
                  f"{sum(r=='changed' for r in results)} changed since this message."
     db.execute('UPDATE callback_tokens SET used=1 WHERE token=?', (data[2:],))
     access.audit(db, actor, 'button.'+action, key)
-    queue_report(db, result, actor, message_key=key)
+    queue_report(db, result, actor, message_key=key, required_role='admin' if decision else 'operator')
     return 'Updated.'

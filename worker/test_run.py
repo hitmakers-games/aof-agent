@@ -74,6 +74,19 @@ class WorkerTests(unittest.TestCase):
             with self.subTest(stream=stream), self.assertRaises(run.TaskError):
                 run.result_from_events(stream)
 
+    def test_verification_retains_early_failures_and_distinct_long_commands(self):
+        prefix = 'npm test -- ' + 'x' * 2000
+        def command_event(command, code):
+            return {'type':'item.completed', 'item':{
+                'type':'command_execution', 'command':command, 'exit_code':code}}
+        stream = events(command_event(prefix+'A', 1), *[command_event('ls', 0)] * 200,
+                        command_event(prefix+'B', 0),
+                        {'type':'item.completed', 'item':{'type':'agent_message', 'text':'Done'}},
+                        {'type':'turn.completed'})
+        commands = run.result_from_events(stream, include_commands=True)['commands']
+        self.assertEqual(commands[0], {'command':prefix+'A', 'exit_code':1})
+        self.assertEqual(commands[-1], {'command':prefix+'B', 'exit_code':0})
+
     def test_timeout_applies_even_when_child_does_not_read_stdin(self):
         with self.assertRaisesRegex(run.TaskError, "timed out"):
             run.run_codex([sys.executable, "-c", "import time; time.sleep(30)"],

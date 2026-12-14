@@ -68,7 +68,7 @@ class Jira:
         if not issue or not re.fullmatch(re.escape(self.config['projectKey'])+r'-[1-9][0-9]*',issue):
             raise ValueError('Use an issue key from the configured AOF project.')
         path='/issue/'+issue
-        if action=='get':return self.request(path+'?fields=summary,description,status,assignee,comment,attachment')
+        if action=='get':return self.request(path+'?fields=summary,description,status,assignee,comment,attachment,labels,creator')
         if action=='update':
             fields={}
             if summary:fields['summary']=summary[:255]

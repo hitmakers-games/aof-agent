@@ -4,7 +4,7 @@ import re
 import hashlib
 import time
 
-from gateway import access, models, work, subscriptions
+from gateway import access, decisions, models, work, subscriptions
 from telegram.storage import put
 
 
@@ -43,6 +43,10 @@ def execute(db, actor, chat, action, reference=None, title=None, description='',
         result={'task':key,'state':item['state']}
         if access.allowed(db,actor,'operator'):
             result.update(title=item['title'],progress=item['checkpoint'],result=item['result'])
+            links = json.loads(item['pull_requests'])
+            if links:
+                result['pull_requests'] = links
+            result.update(work.preview_links(db,item))
         return result
     access.require(db,actor,'operator')
     if action in {'watch','unwatch'}:
@@ -64,6 +68,13 @@ def execute(db, actor, chat, action, reference=None, title=None, description='',
             access.require(db,actor,'admin')
         if reference:
             item=work.require_item(db,actor,reference,'operator',lock=True)
+            if item['source']=='jira' and not item['assigned']:
+                raise ValueError('This issue is no longer assigned to the developer.')
+            if item['source']=='jira' and item['state'] in work.DECISION_STATES | {'queued','running','cancelling','deploying','checking_jira'}:
+                return {'task':item['issue_key'],'state':item['state'],'existing':True}
+            if not description and decisions.retry(db,item,actor):
+                return {'task':item['issue_key'],'state':'queued','existing':True}
+            work.require_manual_scope(db,item)
             if description and description!=item['description']:
                 work.amend(db,actor,item['id'],description)
             elif item['state'] in {'failed','blocked','interrupted','cancelled','held'}:

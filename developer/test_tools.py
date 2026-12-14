@@ -63,8 +63,20 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(first['messages'][0]['text'], 'two')
         self.assertEqual(second['messages'][0]['text'], 'one')
 
+    def test_group_scope_even_for_admin(self):
+        service = Developer.__new__(Developer)
+        service.db, service.actor, service.chat, service.jira_run = self.db, 10, -20, None
+        for name, args in [('telegram_history', {'chat_id':11}), ('telegram_chats', {}),
+                           ('settings',{'action':'pause'}), ('self_deploy',{'action':'start'}),
+                           ('git',{'action':'checkout','repository':'aof-agent'}),
+                           ('jira',{'action':'update'}), ('work',{'action':'start'})]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                service.call(name,args)
+
     def test_pr_action_uses_repository_publishing_roles(self):
         service = Developer.__new__(Developer)
+        service.jira_run = None
+        service.chat = 11
         service.db = self.db
         service.root = Path(self.directory.name)
         service.repositories = Mock(root=service.root)
@@ -88,6 +100,8 @@ class ToolsTest(unittest.TestCase):
         with self.db:
             access.grant(self.db, 10, 11, 'viewer')
         service = Developer.__new__(Developer)
+        service.jira_run = None
+        service.chat = 11
         service.db, service.actor = self.db, 11
         with patch.object(source, 'GitHubApp') as github:
             app = github.return_value

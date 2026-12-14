@@ -87,15 +87,16 @@ def result_from_events(events, include_commands=False):
             item = event.get("item", {})
             if isinstance(item, dict) and item.get("type") == "agent_message":
                 final = item.get("text")
-            if isinstance(item, dict) and item.get('type') == 'command_execution':
-                commands.append({'command':str(item.get('command',''))[:2000], 'exit_code':item.get('exit_code')})
+            if include_commands and isinstance(item, dict) and item.get('type') == 'command_execution':
+                commands.append({'command':str(item.get('command','')), 'exit_code':item.get('exit_code')})
         if kind == "turn.completed":
             usage = event.get("usage", {})
     if failed or usage is None or not isinstance(final, str) or not final.strip():
         raise TaskError("Codex did not finish the task successfully")
     result = {"response": final, "usage": usage}
     if include_commands:
-        result['commands'] = commands[-200:]
+        # The event stream is already size-limited. Slicing can hide an earlier failure.
+        result['commands'] = commands
     return result
 
 

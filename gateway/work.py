@@ -9,7 +9,15 @@ from gateway import access
 from telegram.storage import setting, put
 
 
-TERMINAL = {'cancelled','failed','interrupted','ready_for_review','completed','blocked'}
+TERMINAL = {'cancelled','failed','interrupted','ready_for_review','completed','blocked','declined'}
+DECISION_STATES = {'awaiting_decision','declined'}
+
+
+def require_manual_scope(db, item):
+    if item['source']=='jira' and setting(db,'decision:'+item['id']):
+        raise ValueError('This decision belongs to the Jira workflow. Update the scope in Jira to reassess.')
+
+
 def new_issue_key(db, title):
     slug=re.sub(r'[^\w]+','-',title.casefold()).strip('-_')[:72].rstrip('-') or 'task'
     base='TG-'+slug
@@ -98,12 +106,13 @@ def approve(db, actor, reference, expected_revision=None):
     from coding.config import APPLICATION_REPOS
     if not access.allowed(db,actor,'admin') and set(json.loads(item['repositories'])) - APPLICATION_REPOS:
         raise ValueError('Only administrators can change the agent or its infrastructure.')
-    if item['state'] in TERMINAL or item['state'] == 'running':
+    if item['state'] in TERMINAL or item['state'] in {'running','checking_jira','awaiting_decision'}:
         return item['state']
     if item['state'] == 'cancelling':
         return 'Waiting for the previous worker to stop.'
     if item['state'] == 'queued' and item['approved_revision'] == item['revision']:
         return 'already queued'
+    require_manual_scope(db, item)
     db.execute('''UPDATE work_items SET state='queued',approved_by=?,approved_revision=revision,
                   held=0,cancel_requested=0,needs_approval=0,approval_origin='telegram',updated_at=? WHERE id=?''', (actor, time.time(), item['id']))
     access.audit(db, actor, 'work.approved', item['id'], {'revision': item['revision']})
@@ -114,13 +123,25 @@ def hold(db, actor, reference, expected_revision=None):
     item = require_item(db, actor, reference, 'operator', lock=True)
     if expected_revision and item['revision'] != expected_revision:
         return 'changed'
-    if item['state'] in TERMINAL:
+    if item['state'] in TERMINAL or item['state']=='awaiting_decision':
         return item['state']
     state = 'cancelling' if item['state'] == 'running' else 'held'
     db.execute('''UPDATE work_items SET state=?,held=1,cancel_requested=1,approved_by=NULL,
                   approved_revision=NULL,updated_at=? WHERE id=?''', (state, time.time(), item['id']))
     access.audit(db, actor, 'work.held', item['id'])
     return state
+
+
+def preview_links(db, item):
+    """Only show a recording from the current verified assignment attempt."""
+    if item['source'] != 'jira' or item['state'] != 'ready_for_review' or not item['assigned']:
+        return {}
+    row = db.execute("""SELECT id FROM coding_runs WHERE work_id=? AND attempt=? AND revision=?
+                        AND phase='ready_for_review'""", (item['id'], item['attempt'], item['revision'])).fetchone()
+    link = setting(db, 'preview:' + row[0]) if row else None
+    if link == 'http://localhost:8080/' and setting(db,'current-local-preview')!=row[0]:
+        return {}
+    return {'preview':link, 'recording':link + 'recording.webm'} if link else {}
 
 
 def describe(db, actor, reference):
@@ -134,6 +155,7 @@ def describe(db, actor, reference):
         if item['checkpoint']:
             text += '\nProgress: ' + item['checkpoint']
         text += ''.join('\n' + link for link in json.loads(item['pull_requests']))
+        text += ''.join('\n' + link for link in preview_links(db, item).values())
     if item['state'] == 'queued':
         text += '\nApproved; waiting for an available coding worker.'
     return text
@@ -162,6 +184,7 @@ def delete(db, actor, reference):
 
 def amend(db, actor, reference, description):
     item = require_item(db,actor,reference,'operator',lock=True)
+    require_manual_scope(db, item)
     if not description.strip() or len(description)>32000:
         raise ValueError('Please include the updated scope (at most 32000 characters).')
     new_revision=revision(item['title'],description,repositories=json.loads(item['repositories']))
@@ -179,12 +202,13 @@ def amend(db, actor, reference, description):
 
 def withdraw(db, reference):
     item = get(db, reference, lock=True)
-    if item and item['state'] in TERMINAL:
+    if item and item['state'] in TERMINAL | {'deploying'}:
         db.execute('UPDATE work_items SET assigned=0 WHERE id=?', (item['id'],))
         return
     if item and item['state'] not in TERMINAL:
-        db.execute("UPDATE work_items SET state='cancelled',assigned=0,cancel_requested=1,approved_revision=NULL,updated_at=? WHERE id=?",
-                   (time.time(), item['id']))
+        state = 'cancelling' if item['state'] in {'running', 'cancelling'} else 'cancelled'
+        db.execute("UPDATE work_items SET state=?,assigned=0,cancel_requested=1,approved_revision=NULL,updated_at=? WHERE id=?",
+                   (state, time.time(), item['id']))
         access.audit(db, None, 'work.unassigned', item['id'])
         from gateway.notices import add
         add(db, item['id'], 'completion')

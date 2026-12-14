@@ -42,7 +42,9 @@ def enqueue(db, update_id, text, kind="message", target=None, component="backend
     snapshot(db, update_id, chat_id or actor, model_options)
     if kind=='message':
         from telegram.storage import put
-        put(db,'chat-ready:'+str(update_id),time.time()+1.5)
+        now = time.time()
+        last = float(setting(db, f'chat-recent:{chat_id or actor}:{actor}', '0'))
+        put(db,'chat-ready:'+str(update_id),now + (0.35 if last and now-last<300 else 1.5))
     worker_online = time.time() - float(setting(db, "engine_heartbeat", "0")) < 180
     if kind != "message":
         queue_report(db, f"Received #{update_id}: {kind}" + (f" on {target}" if target else "") +
@@ -129,23 +131,28 @@ def finish(db, task_id, response, status="completed", proposals=None):
             propose(db, int(actor), proposals, introduction=response)
         db.execute("UPDATE inbox SET status=?,response=?,finished_at=CURRENT_TIMESTAMP,checkpoint=? WHERE update_id=?",
                    (status, response, status.capitalize(), task_id))
+        from gateway.recall import remember
+        remember(db, item, response, status)
         from gateway.conversation import finish as finish_followups
         finish_followups(db,task_id,response,status)
         text = response if item["kind"] == "message" and status == "completed" else f"#{task_id} — {status}\n{response}"
         from telegram.reactions import emoji_for
         emoji = emoji_for(response) if status=='completed' and item['kind']=='message' else None
         source = setting(db,'telegram-source:'+str(task_id))
+        group_event = f'group-reply:{task_id}' if (item['chat_id'] or 0) < 0 and source else None
         if emoji:
             if source and not setting(db,'chat-parent:'+str(task_id)):
                 queue_report(db, response.strip(), item['chat_id'], authorized_by=item['requested_by'],
-                             required_role='viewer', reply_markup={'aof_reaction':emoji,'message_id':int(source)})
+                             required_role='viewer', event_key=group_event,
+                             reply_markup={'aof_reaction':emoji,'message_id':int(source)})
             return
         if response.strip()=='[[SILENT]]' and status=='completed':
             return
         if setting(db,'chat-parent:'+str(task_id)):
             return
         if not proposals or status != 'completed':
-            queue_report(db, text, item['chat_id'],authorized_by=item['requested_by'],required_role='viewer' if item['kind']=='message' else 'operator')
+            queue_report(db, text, item['chat_id'],authorized_by=item['requested_by'],event_key=group_event,
+                         required_role='viewer' if item['kind']=='message' else 'operator')
         elif item['chat_id'] and item['chat_id']<0:
             queue_report(db,'Task drafts are ready. Review the private message from the bot; nothing was registered yet.',
                          item['chat_id'],authorized_by=item['requested_by'])

@@ -28,6 +28,8 @@ def recover(db):
     request = json.loads((directory(operation_id)/'request.json').read_text())
     resume(db,kube,request)
     save(db,request,'failed',error='Controller stopped before finishing cleanup. Workers were restored; inspect the saved operation.')
+    from worker.outcome import deployment_finished
+    deployment_finished(db,request,False,'Deployment interrupted. Inspect operation '+operation_id)
     with db:
         queue_report(db,'Operation '+operation_id+' stopped unexpectedly. Workers were restored; inspect /ops '+operation_id,
                      request['chat_id'],required_role='admin',event_key='operation:'+operation_id,authorized_by=request['actor'])

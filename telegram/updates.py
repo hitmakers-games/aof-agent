@@ -50,6 +50,10 @@ def handle_update(db, update, now=None):
             actor = identity({'from': sender, 'chat': source.get('chat')}) if isinstance(source, dict) else None
         else:
             actor = identity(source)
+            if not actor and isinstance(update.get('message'),dict):
+                from telegram.groups import handle
+                action(db, lambda: handle(db, update_id, source))
+                return None
         if not actor or not access.allowed(db, actor):
             if actor and update.get('message') is source:
                 command = str(source.get('text', '')).strip().lower()
@@ -73,7 +77,8 @@ def handle_update(db, update, now=None):
                 head = words[0].split('@', 1)[0].lower()
                 response = action(db, lambda: bot_command(db, actor, head, words[1] if len(words) > 1 else ''))
                 required = 'admin' if head in {'/grant', '/revoke', '/users'} and access.allowed(db, actor, 'admin') else 'viewer'
-                queue_report(db, response, actor, required_role=required)
+                if response:
+                    queue_report(db, response, actor, required_role=required)
                 return None
             if os.environ.get('TELEGRAM_CONVERSATION_ENABLED', 'true') == 'false':
                 if 'edited_message' not in update:
@@ -88,9 +93,8 @@ def handle_update(db, update, now=None):
             text=(message.get('text') or message.get('caption','')) if isinstance(message,dict) else ''
             if actor and isinstance(text,str):
                 def command():
-                    if not text.strip() and any(k in message for k in ('voice','video')):
-                        access.require(db,actor,'operator')
-                        return 'Please describe the issue in text; attachment analysis is not enabled.'
+                    if not text.strip() and 'voice' in message:
+                        return 'Please send the question as text or a screen recording.'
                     from gateway.discussion import context
                     reply=message.get('reply_to_message') or {}
                     discussion=context(db,actor,reply.get('message_id')) if isinstance(reply,dict) else None

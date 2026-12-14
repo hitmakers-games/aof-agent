@@ -28,6 +28,17 @@ class OutcomeTests(unittest.TestCase):
         state,_=verify(self.db,self.item,self.response)
         self.assertEqual(state,'blocked')
 
+    def test_blocked_worker_preserves_evidence_for_chat_after_finish(self):
+        item = queue.claim(self.db)
+        report = dict(outcome='blocked', summary='Local draft', tests=['17 passed', '16 baseline failures'],
+                      limitations=['Game acceptance pending', 'Import pending'])
+        state, summary = verify(self.db, item, json.dumps(report))
+        queue.finish(self.db, item, state, summary)
+        status = execute(self.db, 10, 10, 'status', reference=item['issue_key'])
+        self.assertEqual(status['state'], 'blocked')
+        for line in [report['summary'], *report['tests'], *report['limitations']]:
+            self.assertEqual(status['result'].count(line), 1)
+
     def test_real_diff_is_evidence_but_not_evidence_of_a_push(self):
         root=self.root/'aof-agent';root.mkdir()
         git.run(['init','-q'],root)

@@ -58,3 +58,13 @@ class MediaTest(unittest.TestCase):
     def test_unknown_private_chat_cannot_store_files(self):
         with self.db: record(self.db,{'chat':{'id':20},'from':{'id':20},'message_id':7,'document':{'file_id':'secret'}})
         self.assertIsNone(setting(self.db,'telegram-media:20:7'))
+
+    def test_uncaptioned_clip_reaches_the_worker_without_exposing_file_id(self):
+        from telegram.updates import handle_update
+        message={'chat':{'id':10,'type':'private'},'from':{'id':10},'message_id':71,
+                 'video':{'file_id':'private-ref','duration':19}}
+        handle_update(self.db,{'update_id':5,'message':message})
+        text=self.db.execute('SELECT text FROM inbox WHERE update_id=5').fetchone()[0]
+        self.assertIn('inspect_media',text)
+        self.assertNotIn('private-ref',text)
+        self.assertEqual(json.loads(setting(self.db,'telegram-media:10:71'))[0]['file_id'],'private-ref')

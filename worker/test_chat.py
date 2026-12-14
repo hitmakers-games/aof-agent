@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import json
 import tempfile
@@ -43,6 +44,8 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(chat.process_one(self.db, reply))
         self.assertEqual(self.db.execute("SELECT status FROM inbox").fetchone()[0], "failed")
         self.assertNotIn("private diagnostic", self.db.execute("SELECT text FROM outbox").fetchone()[0])
+        history=json.loads(chat.prompt_for(self.db,'continue').split('\n')[-1])['history']
+        self.assertEqual((history[-1]['user'],history[-1]['status']),('hello','failed'))
 
     def test_restart_does_not_repeat_interrupted_or_old_offline_requests(self):
         self.enqueue(1, status="running")
@@ -109,10 +112,10 @@ class ChatTests(unittest.TestCase):
 
     def test_additive_migration_preserves_existing_inbox(self):
         path=Path(self.temp.name)/"old.sqlite3"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE inbox(update_id INTEGER PRIMARY KEY,text TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'awaiting_model',created_at TEXT DEFAULT CURRENT_TIMESTAMP)")
             db.execute("INSERT INTO inbox(update_id,text) VALUES (1,'Preserve me')")
-        with bot.connect(path) as migrated:
+        with closing(bot.connect(path)) as migrated:
             self.assertEqual(migrated.execute("SELECT text,status,response FROM inbox").fetchall(),
                              [("Preserve me","awaiting_model",None)])
 

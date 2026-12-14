@@ -8,13 +8,25 @@ from worker.run import TaskError, child_environment
 from coding.sandbox import options
 
 
-def check(root, names, commands, timeout=120):
-    observed = [entry for entry in commands if
-                re.search(r'\b(test|pytest|unittest|mvn|gradle|vitest|jest|tsc|build)\b', entry.get('command',''))]
-    if not observed:
+CHECK_COMMAND = re.compile(
+    r'\b(pytest|unittest|mvnw?|gradlew?|vitest|jest|tsc)\b|'
+    r'\b(?:npm|pnpm|yarn|bun|node|cargo|go|make)\b[^;&|\n]{0,256}?\b(?:test|build|check|lint)\b|'
+    r'\btools/check\.py\b')
+
+
+def check(root, names, commands, timeout=120, previous=()):
+    # A repair must run checks itself and resolve each observed failure.
+    def outcomes(entries):
+        return {entry['command']: entry.get('exit_code') for entry in entries
+                if CHECK_COMMAND.search(entry.get('command', ''))}
+
+    current = outcomes(commands)
+    if not current:
         raise TaskError('No verification command was observed.')
-    if observed[-1].get('exit_code') != 0:
-        raise TaskError('The last observed verification command did not pass. Inspect its result and rerun the affected check.')
+    latest = outcomes(previous)
+    latest.update(current)
+    if any(code != 0 for code in latest.values()):
+        raise TaskError('A verification command did not pass. Inspect the results and rerun each failed command exactly.')
     if 'aof-agent' not in names:
         return
     directory = root / 'aof-agent'

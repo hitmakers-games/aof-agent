@@ -62,3 +62,27 @@ class MediaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             media.upload(self.db, self.jira, 10, args)
         self.assertEqual(self.jira.upload.call_count, 1)
+
+    def test_jira_clip_uses_private_generated_path_and_ignores_attachment_name(self):
+        from types import SimpleNamespace
+        session=SimpleNamespace(root=Path(self.tmp.name),jira=self.jira)
+        data = b'\x00\x00\x00\x18ftypisom'
+        self.jira.attachment.return_value=({'filename':'../../outside.mp4'},data)
+        result=media.inspect_media(session,{'issue':'AOF-7','attachment_id':'42'})
+        self.addCleanup(session.media_dir.cleanup)
+        self.assertTrue(result['video'])
+        path=Path(result['path'])
+        self.assertIn(session.root,path.parents)
+        self.assertEqual(path.read_bytes(),data)
+        self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        session.media_dir.cleanup()
+        self.assertFalse(path.exists())
+
+    def test_inspect_only_current_chat_and_supported_content(self):
+        from types import SimpleNamespace
+        session=SimpleNamespace(db=self.db,chat=11,root=Path(self.tmp.name))
+        with self.assertRaises(ValueError): media.inspect_media(session,{'message_id':7})
+        self.transfer.assert_not_called()
+        session.chat=10
+        self.transfer.return_value={'content':base64.b64encode(b'wrong format').decode()}
+        with self.assertRaises(ValueError): media.inspect_media(session,{'message_id':7})

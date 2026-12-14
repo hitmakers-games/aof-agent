@@ -51,10 +51,14 @@ class Repositories:
                 if repo['owner']['login'].lower() == 'hitmakers-games'
                 and not repo.get('archived') and not repo.get('disabled')}
 
-    def execute(self,action,repository=None,message=None,deployment_reviewed=False,branch=None,title=None):
+    def execute(self,action,repository=None,message=None,deployment_reviewed=False,branch=None,title=None,game_base=None):
         if action=='list':
             return {'repositories':[{'name':name,'base':base,'path':str(self.root/name)} for name,base in self.installed_bases().items()]}
         base = BASES.get(repository) or self.installed_bases().get(repository)
+        if game_base and repository in {'aof-front','aof-back'}:
+            if game_base not in {'develop','test','test_en'}:
+                raise ValueError('Invalid game target.')
+            base = game_base
         if not base:
             raise ValueError('Select a repository from the list.')
         path=self.root/repository

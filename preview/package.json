@@ -1,0 +1,6 @@
+{
+  "name": "aof-preview-browser",
+  "private": true,
+  "scripts": {"start": "node browser.cjs", "test": "node --test browser.test.cjs"},
+  "dependencies": {"playwright-core": "1.63.0"}
+}

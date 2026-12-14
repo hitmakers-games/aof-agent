@@ -15,6 +15,7 @@ def dispatch(db, actor, head, argument):
     item = work.require_item(db, actor, args[0], 'operator', lock=True)
     if head == '/result':
         return work.describe(db, actor, item['id']) + '\n' + (item['result'] or 'No completed result yet.')
+    work.require_manual_scope(db, item)
     if item['state'] in {'running', 'cancelling'}:
         raise ValueError('Hold/cancel this run and wait for it to stop before changing the task.')
     if head == '/repo':

@@ -74,7 +74,8 @@ def dispatch(db, update_id, text, actor=None, context=None, chat_id=None):
         ops_age = time.time()-float(setting(db,'operations_heartbeat','0'))
         coordinator_age = time.time()-float(setting(db,'coordinator_heartbeat','0'))
         coding_age = time.time()-float(setting(db,'coding_heartbeat','0'))
-        coding_state = ('online' if coding_age < 180 else 'offline') if setting(db,'coding_enabled','0')=='1' else 'not enabled'
+        enabled = setting(db,'coding_enabled', setting(db,'jira_automatic','0')) == '1'
+        coding_state = ('online' if coding_age < 180 else 'offline') if enabled else 'not enabled'
         active = db.execute("SELECT count(*) FROM inbox WHERE status IN ('queued','running','cancelling')").fetchone()[0]
         coding_active=db.execute("SELECT count(*) FROM work_items WHERE state IN ('running','cancelling')").fetchone()[0]
         paused = setting(db,'paused','0')=='1'
@@ -82,7 +83,7 @@ def dispatch(db, update_id, text, actor=None, context=None, chat_id=None):
                 f"Developer: {('degraded' if setting(db,'engine_state')=='degraded' else 'online') if age<180 else 'offline'}\nStand diagnostics: {'online' if ops_age<30 else 'offline'}\n"
                 f"Task coordinator: {'online' if coordinator_age<30 else 'offline'}\n"
                 f"Jira: {setting(db,'jira_state','not configured')}\nCoding worker: {coding_state}\n"
-                f"Auto-start: {setting(db,'autostart','off')}\n"
+                f"Telegram auto-start: {setting(db,'autostart','off')}\n"
                 + f'{active} active conversations; {coding_active} active coding tasks.')
         if access.allowed(db,actor,'operator'):
             own=db.execute("SELECT update_id,status FROM inbox WHERE (chat_id=? OR (chat_id IS NULL AND ?=?)) AND status IN ('queued','running','cancelling') LIMIT 5",

@@ -1,5 +1,6 @@
 """Launch operations outside the conversation pod and inspect durable results."""
 import base64
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -31,18 +32,26 @@ def status(operation_id):
     return {'id': operation_id, 'state': 'starting', 'job': Kube().get('jobs', operation_id).get('status', {})}
 
 
-def execute(actor, chat_id, action='status', operation_id=None, dockerfile='worker/app.Dockerfile', branch='master', work_id=None):
+def execute(actor, chat_id, action='status', operation_id=None, dockerfile='worker/Dockerfile', branch='master', work_id=None):
     if action=='status':
         return status(operation_id)
     if action not in {'deploy','plan','apply'} or dockerfile not in {'worker/app.Dockerfile','worker/Dockerfile'}:
         raise ValueError('Choose deploy, plan, apply, or status and a supported Dockerfile.')
-    ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with open('/transport/developer-control/operation.lock', 'a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with operation_lock():
         return start(actor, chat_id, action, operation_id, dockerfile,branch,work_id)
 
 
-def start(actor, chat_id, action, plan_id, dockerfile,branch,work_id=None):
+@contextmanager
+def operation_lock():
+    ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_dir = Path('/transport/developer-control')
+    lock_dir.mkdir(parents=True,exist_ok=True,mode=0o700)
+    with (lock_dir/'operation.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def start(actor, chat_id, action, plan_id, dockerfile,branch,work_id=None,*,packages=None,reserve=None):
     kube = Kube()
     for item in kube.get('jobs').get('items', []):
         labels = item['metadata'].get('labels', {})
@@ -61,6 +70,10 @@ def start(actor, chat_id, action, plan_id, dockerfile,branch,work_id=None):
         if previous.get('state')!='planned':
             raise ValueError('Only a successfully saved plan can be applied. Run terraform plan first.')
         request['plan_id'] = plan_id
+    elif packages is not None:
+        for name, filename in [('aof-agent','app.tar.gz'),('aof-infra','infra.tar.gz')]:
+            request[name],data = packages[name]
+            binary[filename] = base64.b64encode(data).decode()
     else:
         repositories = Repositories(workspace(actor, chat_id, work_id))
         sources=[('aof-infra','infra.tar.gz',archive.INFRA_PATHS)]
@@ -76,6 +89,8 @@ def start(actor, chat_id, action, plan_id, dockerfile,branch,work_id=None):
     deployment = kube.get('deployments','aof-agent-telegram')
     image = deployment['spec']['template']['spec']['containers'][0]['image']
     request['runtime_image'] = image
+    if reserve:
+        reserve(request)
     (target/'request.json').write_text(json.dumps(request))
     (target/'status.json').write_text(json.dumps({'id':operation_id,'state':'queued','action':action}))
     source = kube.create({'apiVersion':'v1','kind':'ConfigMap','metadata':{'name':request['source'],'namespace':'aof-agent'},
