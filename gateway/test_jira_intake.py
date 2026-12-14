@@ -43,6 +43,28 @@ class IntakeTest(unittest.TestCase):
     def item(self):
         return work.get(self.db, 'AOF-1')
 
+    def test_sandbox_startup_retries_once_under_the_same_jira_assignment(self):
+        error = ('error creating thread: failed to load AGENTS.md instructions for environment '
+                 '`local`: fs sandbox helper failed with status exit status: 1')
+        item = self.start()
+        queue.finish(self.db, item, 'failed', error)
+        self.poll(issue(), auto=False)
+        self.assertEqual(self.item()['state'], 'failed')
+        self.poll(issue())
+        self.poll(issue())
+        retry = queue.claim(self.db, jira=True)
+        self.assertEqual((retry['id'], retry['attempt']), (item['id'], 2))
+        self.assertTrue(jira_intake.automatic(retry))
+        queue.finish(self.db, retry, 'failed', error)
+        self.poll(issue())
+        self.assertIsNone(queue.claim(self.db, jira=True))
+
+    def test_no_replay_after_failure_during_execution(self):
+        item = self.start()
+        queue.finish(self.db, item, 'failed', 'fs sandbox helper failed during testing')
+        self.poll(issue())
+        self.assertEqual(self.item()['state'], 'failed')
+
     def test_existing_assignment_and_restart_need_no_telegram_identity(self):
         self.poll(issue(), auto=False)
         self.assertEqual(self.item()['state'], 'awaiting_approval')
@@ -235,6 +257,11 @@ class IntakeTest(unittest.TestCase):
         with patch('developer.session.workspace',return_value=self.root):
             _, args=config(0,0,item['id'],item['id'],role='jira',jira_run=item['run_id'])
             self.assertIn('permissions.developer.network.enabled=false',args)
+            rules = next(s for s in args if s.startswith('permissions.developer.filesystem='))
+            self.assertIn('"/workspace"="deny"',rules)
+            self.assertNotIn('.terraform-adoption',rules)
+            _, admin = config(10,10,role='admin')
+            self.assertTrue(any('"/workspace/.terraform-adoption"="deny"' in s for s in admin))
             self.assertTrue(any('AOF_MCP_JIRA_RUN' in s and item['run_id'] in s for s in args))
             with self.assertRaises(ValueError):
                 config(10,10,item['id'],item['id'],role='jira',jira_run=item['run_id'])

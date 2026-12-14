@@ -32,6 +32,16 @@ def automatic(item):
     return item['source'] == 'jira' and item['approval_origin'] == 'jira' and item['approved_by'] is None
 
 
+def retry_startup(db, item):
+    """Only retry a first session creation failure, before any model turn ran."""
+    if not (automatic(item) and item['state'] == 'failed' and item['attempt'] == 1
+            and item['revision'] == item['approved_revision'] and not json.loads(item['pull_requests'])
+            and (item['result'] or '').startswith('error creating thread: failed to load AGENTS.md instructions')
+            and 'fs sandbox helper failed' in item['result']):
+        return False
+    return not any(setting(db, prefix + item['id']) for prefix in ('decision:', 'request-operation:'))
+
+
 def assigned_issues(jira):
     project = jira.config['projectKey']
     query = {'jql': 'project = ' + project + ' AND assignee = currentUser() AND statusCategory != Done ORDER BY key',
@@ -83,10 +93,13 @@ def reconcile(db, key, external_id, title, description, revision, auto):
             (title, description, rev, int(active), state, time.time(), item['id']))
         item = work.get(db, key)
     put(db, 'jira-source:' + key, revision)
-    # Don't override a human hold, an amended local scope, or a finished attempt.
-    if (not auto or item['state'] != 'awaiting_approval' or item['held'] or item['cancel_requested']
+    if (not auto or item['held'] or item['cancel_requested']
             or item['needs_approval'] or item['approved_by'] is not None
             or item['title'] != title or item['description'] != description):
+        return
+    # Startup probes have passed before this listener can run. Never replay a
+    # model turn or a potentially published change on a generic technical error.
+    if item['state'] != 'awaiting_approval' and not retry_startup(db, item):
         return
     from coding.config import APPLICATION_REPOS
     if set(json.loads(item['repositories'])) - APPLICATION_REPOS:

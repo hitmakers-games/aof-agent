@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from developer.session import permissions
 
 
 def check():
@@ -35,11 +36,26 @@ else:
     if MODE == 'read-only':
         raise SystemExit('Read-only sandbox allowed a workspace write')
 """
-        for mode, profile in [("read-only", ":read-only"), ("workspace-write", ":workspace")]:
-            subprocess.run([
-                "codex", "sandbox", "--include-managed-config", "-P", profile,
-                "-C", directory, "--", "python3", "-c", f"MODE = {mode!r}\nPRIVATE = {[rollout.name, database.name]!r}\n" + script,
-            ], check=True, timeout=30, stdin=subprocess.DEVNULL)
+        with tempfile.NamedTemporaryFile(dir='/workspace') as sibling:
+            for mode, profile, options in [
+                ("read-only", ":read-only", []),
+                ("workspace-write", ":workspace", []),
+                ("workspace-write", "developer", permissions(directory, "jira", 0)),
+            ]:
+                probe = script
+                if profile == "developer":
+                    probe += f"""
+try:
+    Path({sibling.name!r}).read_text()
+except (FileNotFoundError, PermissionError):
+    pass
+else:
+    raise SystemExit('Jira session could read another workspace')
+"""
+                subprocess.run([
+                    "codex", "sandbox", "--include-managed-config", *options, "-P", profile,
+                    "-C", directory, "--", "python3", "-c", f"MODE = {mode!r}\nPRIVATE = {[rollout.name, database.name]!r}\n" + probe,
+                ], check=True, timeout=30, stdin=subprocess.DEVNULL, cwd=directory)
 
 
 if __name__ == "__main__":
