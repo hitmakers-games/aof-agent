@@ -14,15 +14,19 @@ def local():
     return os.environ.get('AOF_LOCAL_PREVIEW') == 'true'
 
 
+def cluster():
+    return os.environ.get('AOF_GAME_RUNNER') == 'true'
+
+
 def enabled():
-    if local():
+    if local() or cluster():
         return True
     domain = os.environ.get('AOF_PREVIEW_DOMAIN', '')
     return bool(re.fullmatch(r'(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}', domain))
 
 
 TOOL = {'name':'preview', 'description':(
-    'Control the isolated game for this run. On local Docker call build after editing, then open a mobile or desktop viewport. '
+    'Control the isolated game for this run. Call build after editing, then open a mobile or desktop viewport. '
     'For direct shop help on a synthetic account call manual with hero. Open can specify renderer canvas for long WebGL textures. '
     'Inspect each returned PNG using view_image, click by pixel, wait up to 10000 ms or reload. '
     'Use finish within three minutes for a WebM recording. Include the interactive link in the '
@@ -92,6 +96,8 @@ def control(session,item,args):
     key = 'qa:'+run
     action = args['action']
     state = json.loads(setting(db,key,'{}'))
+    if not re.fullmatch('[a-f0-9]{32}',run):
+        raise ValueError('Invalid attempt')
     if action=='build':
         if set(args)!={'action'}:
             raise ValueError('Build only accepts the action.')
@@ -104,9 +110,19 @@ def control(session,item,args):
         with db:
             put(db,key,'{}')
             put(db,'preview:'+run,'')
-            put(db,'current-local-preview',run)
-    data = exchange({'work':item['id'],'run':run,'sources':state['sources'],'step':args})
-    link = 'http://localhost:8080/'
+            if not cluster():
+                put(db,'current-local-preview',run)
+    if cluster():
+        from developer import game_runner
+        if action=='build':
+            state['pod'], result = game_runner.build(session.root,state['sources'])
+            with db:
+                put(db,key,json.dumps(state))
+            return result
+        data = game_runner.browser(state['pod'],args)
+    else:
+        data = exchange({'work':item['id'],'run':run,'sources':state['sources'],'step':args})
+    link = '' if cluster() else 'http://localhost:8080/'
     if action=='build':
         if data != b'ready':
             raise ValueError('The preview did not start.')
@@ -121,7 +137,13 @@ def control(session,item,args):
             state['interaction'] = True
         elif action=='finish':
             state.update(opened=False, recording=True)
-            result.update(preview=link, recording=link+'recording.webm')
+            if link:
+                result.update(preview=link, recording=link+'recording.webm')
+            else:
+                from pathlib import Path
+                saved = Path('/transport/game-recordings')
+                saved.mkdir(mode=0o700,exist_ok=True)
+                (saved/(run+'.webm')).write_bytes(data)
     with db:
         put(db,key,json.dumps(state))
         if action=='finish':

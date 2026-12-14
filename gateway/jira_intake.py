@@ -123,7 +123,9 @@ def poll(db, jira, auto=False):
                 work.withdraw(db, uid)
         for key, fields in issues.items():
             reconcile(db, key, *fields, auto)
-        put(db, 'jira_state', 'online; automatic local development' if auto else 'online; intake only')
+        from developer.delivery import enabled
+        mode = 'verified pull requests' if enabled() else 'automatic local development'
+        put(db, 'jira_state', 'online; '+mode if auto else 'online; intake only')
         put(db, 'jira_automatic', int(auto))
     if auto:
         for uid, in db.execute("SELECT id FROM work_items WHERE state='checking_jira' AND assigned=1").fetchall():
@@ -150,6 +152,8 @@ def confirm_result(db, jira, uid):
                       WHERE work_id=? AND attempt=?""", (now, uid, item['attempt']))
         db.execute("""UPDATE work_items SET state='ready_for_review',checkpoint='ready_for_review',
                       updated_at=? WHERE id=?""", (now, uid))
+        from gateway import reports
+        reports.outcome(db, dict(current, state='ready_for_review'))
         add(db, uid, 'update')
 
 
@@ -182,3 +186,28 @@ def follow(auto):
                     db.close()
                     db = None
         time.sleep(60)
+
+
+def transition(db, item, destination):
+    """Advance ordinary assignments only. Leave release fixes and manual moves alone."""
+    allowed = {'3': {'10000','10001','10011'}, '10005': {'3'}}
+    if destination not in allowed or not automatic(item):
+        return False
+    jira = Jira()
+    key = item['issue_key']
+    options = jira.execute('transitions', issue=key)['transitions']
+    matching = [option['id'] for option in options if option['to']['id']==destination]
+    current = current_issue(db, jira, item)
+    if not current:
+        return False
+    status = current['fields']['status']['id']
+    if status==destination or status not in allowed[destination]:
+        return True
+    if len(matching)!=1:
+        return False
+    from coding.queue import cancelled
+    if cancelled(db,item):
+        return False
+    jira.execute('transition',issue=key,transition_id=matching[0])
+    after = current_issue(db,jira,item)
+    return bool(after and after['fields']['status']['id']==destination)

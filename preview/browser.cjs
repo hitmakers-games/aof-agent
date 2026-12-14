@@ -152,5 +152,5 @@ async function start(run, host = '127.0.0.1') {
   process.once('SIGINT', stop);
 }
 
-if (require.main === module) start(process.env.AOF_PREVIEW_RUN, process.env.AOF_BROWSER_BIND);
+if (require.main === module) start(process.env.AOF_PREVIEW_RUN || process.env.POD_UID?.replaceAll('-', ''), process.env.AOF_BROWSER_BIND);
 module.exports = {valid};

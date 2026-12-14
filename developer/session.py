@@ -47,6 +47,8 @@ def config(actor, chat_id, request_id=None, work_id=None, model_options=None, ro
         if not jira_run or not work_id or actor or chat_id:
             raise ValueError('A Jira session requires a dedicated work item and run')
         env['AOF_MCP_JIRA_RUN'] = jira_run
+        if os.environ.get('AOF_GAME_RUNNER') == 'true':
+            env['AOF_GAME_RUNNER'] = 'true'
         if os.environ.get('AOF_LOCAL_PREVIEW') == 'true':
             env['AOF_LOCAL_PREVIEW'] = 'true'
         if os.environ.get('AOF_PREVIEW_DOMAIN'):

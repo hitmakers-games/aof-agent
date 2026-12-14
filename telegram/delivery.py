@@ -26,6 +26,9 @@ def deliver_one(db, api):
         permitted = actor > 0 and text == f'Telegram ID: {actor}' and not (markup or key or authorized_by)
     else:
         permitted = private_destination(db, actor) and access.allowed(db, actor, minimum)
+        if permitted and event and event.startswith('assignment:'):
+            from gateway import reports
+            permitted = reports.current(db, event, actor)
         if permitted and key and key.startswith('decision:'):
             from gateway import decisions, work
             _, uid, run = key.split(':')
@@ -55,8 +58,19 @@ def deliver_one(db, api):
     if markup:
         payload['reply_markup'] = markup
     message_id = None
+    clip = None
+    if event and event.startswith('assignment:'):
+        clip = reports.recording(db,event)
     try:
-        if previous:
+        if clip and len(text.encode('utf-16-le'))<=2048:
+            try:
+                result = api.call('sendDocument', chat_id=actor, caption=text,
+                                  _upload=('document',text.split(' ')[0]+'.webm',clip.read_bytes()))
+            except (OSError, TelegramError) as error:
+                if isinstance(error,TelegramError) and error.code not in (400,413):
+                    raise
+                result = api.call('sendMessage', **payload)
+        elif previous:
             try:
                 result = api.call('editMessageText', message_id=previous[0], **payload)
                 message_id = previous[0]
@@ -85,4 +99,9 @@ def deliver_one(db, api):
             from telegram.history import record
             record(db,{'message_id':message_id,'chat':{'id':actor},'text':text,
                 'from':{'id':int(setting(db,'bot_id','0')),'username':setting(db,'bot_username','AofAgentBot')}})
+    if clip:
+        try:
+            clip.unlink(missing_ok=True)
+        except OSError:
+            pass
     return True

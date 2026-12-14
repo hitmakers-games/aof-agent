@@ -88,19 +88,14 @@ def retry(db, item, actor):
             and item['revision']==item['approved_revision']):
         return False
     decision = latest(db, item)
-    if (decision.get('status')!='approved' or decision['revision']!=item['revision']
-            or decision['resume_attempt']!=item['attempt']):
+    if item.get('deleted_at') or json.loads(item['pull_requests']) or setting(db, 'request-operation:'+item['id']):
         return False
-    decision['resume_attempt'] += 1
-    put(db, 'decision:'+item['id'], json.dumps(decision, ensure_ascii=False))
+    if decision:
+        if (decision.get('status')!='approved' or decision['revision']!=item['revision']
+                or decision['resume_attempt']!=item['attempt']):
+            return False
+        decision['resume_attempt'] += 1
+        put(db, 'decision:'+item['id'], json.dumps(decision, ensure_ascii=False))
     db.execute("UPDATE work_items SET state='queued',updated_at=? WHERE id=?", (time.time(),item['id']))
     access.audit(db,actor,'jira.retry',item['id'])
     return True
-
-
-def notify_pr(db, item, urls):
-    owner = setting(db,'owner')
-    if owner:
-        check = 'Проверки агента пройдены' if item.get('maintenance') else 'Проверка в игре завершена'
-        text = f"{item['issue_key']} · {check}. PR готов к ревью.\n"+'\n'.join(urls)
-        queue_report(db, text, int(owner), required_role='admin', event_key='jira-pr:'+item['run_id'])

@@ -1,0 +1,95 @@
+"""The real queue and delivery boundary with a synthetic Telegram destination."""
+import unittest
+from unittest.mock import Mock, patch
+
+from coding import queue
+from gateway import access, jira_intake, reports, work
+from telegram import delivery
+from telegram.storage import connect, put
+
+
+class ReportsTest(unittest.TestCase):
+    def setUp(self):
+        self.db = connect(':memory:')
+        self.addCleanup(self.db.close)
+        self.api = Mock()
+        self.api.call.return_value={'message_id':17}
+        self.issue = {'key':'AOF-123','id':'123','fields':{'summary':'Demo','description':'Details',
+            'assignee':{'accountId':'bot'},'status':{'id':'10000','statusCategory':{'key':'new'}}}}
+        with self.db:
+            access.configure_admin(self.db,'10')
+            jira_intake.reconcile(self.db,'AOF-123','123',*jira_intake.scope(self.issue),True)
+        self.item = queue.claim(self.db,jira=True)
+
+    def send(self):
+        while delivery.deliver_one(self.db,self.api):
+            pass
+        return [call.kwargs['text'] for call in self.api.call.call_args_list]
+
+    def test_quiet_until_completion_with_watch_off(self):
+        self.assertEqual(self.send(),[])
+        queue.finish(self.db,self.item,'ready_for_review','Локальная правка')
+        self.assertEqual(len(self.send()),1)
+        self.assertIn('PR не открыт',self.send()[0])
+        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],10)
+
+    def test_deduplicate_progress_and_deliver_failure(self):
+        current = work.get(self.db,'AOF-123')
+        with self.db:
+            reports.progress(self.db,current,'Проверяю журнал')
+            reports.progress(self.db,current,'Проверяю снова')
+        self.assertEqual(len(self.send()),1)
+        queue.finish(self.db,self.item,'blocked','Проверка\nLimitations\nНет доступа. token=private')
+        messages=self.send()
+        self.assertEqual(len(messages),2)
+        self.assertIn('Нет доступа',messages[-1])
+        self.assertNotIn('private',messages[-1])
+
+    def test_skip_obsolete_progress_and_withdrawn_work(self):
+        with self.db:
+            reports.progress(self.db,work.get(self.db,'AOF-123'),'Долго')
+        queue.finish(self.db,self.item,'failed','Ошибка')
+        self.assertEqual(len(self.send()),1)
+        self.assertIn('Ошибка',self.send()[0])
+        self.assertNotIn('Долго',self.send()[0])
+
+    def test_delayed_confirmation_and_new_owner(self):
+        queue.finish(self.db,self.item,'checking_jira','Результат')
+        self.assertEqual(self.send(),[])
+        jira=Mock(config={'accountId':'bot'})
+        jira.execute.return_value=self.issue
+        for _ in range(2):
+            jira_intake.confirm_result(self.db,jira,self.item['id'])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone()[0],1)
+        with self.db:
+            put(self.db,'owner',20)
+        self.assertEqual(self.send(),[])
+
+    def test_jira_transitions_match_destination_and_assignment(self):
+        with patch.object(jira_intake,'Jira') as factory:
+            jira = factory.return_value
+            jira.config={'accountId':'bot'}
+            def execute(action, **kw):
+                if action=='get':
+                    return self.issue
+                if action=='transitions':
+                    return {'transitions':[{'id':'22','to':{'id':'3'}}]}
+                self.assertEqual(kw['transition_id'],'22')
+                self.issue['fields']['status']['id']='3'
+            jira.execute.side_effect=execute
+            self.assertTrue(jira_intake.transition(self.db,self.item,'3'))
+            self.issue['fields']['assignee']=None
+            self.assertFalse(jira_intake.transition(self.db,self.item,'10005'))
+
+    def test_operator_retry_keeps_jira_restrictions_and_does_not_duplicate(self):
+        from developer.work_tools import execute
+        queue.finish(self.db,self.item,'blocked','Need a runner')
+        with self.db:
+            for _ in range(2):
+                reply=execute(self.db,10,10,'start',reference='AOF-123')
+                self.assertEqual(reply['state'],'queued')
+        retry=queue.claim(self.db,jira=True)
+        self.assertTrue(jira_intake.automatic(retry))
+        self.assertEqual(retry['attempt'],2)
+        self.assertIsNone(queue.claim(self.db,jira=True))
+        self.assertEqual(self.send(),[])

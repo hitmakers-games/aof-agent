@@ -13,7 +13,7 @@ REPO = 'aof-agent'
 # Decisions about controls still go through the independent owner callback.
 CONTROLS = ('operations/', 'gateway/access.py', 'gateway/buttons.py', 'gateway/decisions.py',
             'gateway/delegation.py', 'developer/server.py', 'developer/session.py',
-            'developer/assignment.py', 'developer/maintenance.py', 'worker/requirements.toml',
+            'developer/game_runner.py', 'developer/preview.py', 'preview/', 'developer/assignment.py', 'developer/maintenance.py', 'worker/requirements.toml',
             'worker/risk.py', 'worker/check_sandbox.py', 'worker/Dockerfile')
 COMPONENTS = ('coding','developer','gateway','operations','repositories','telegram','worker')
 

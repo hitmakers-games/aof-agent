@@ -18,9 +18,13 @@ Set the flag to false for intake only. Run a single listener during rollout.
 Automatic runs verify the live assignment and scope before starting and before
 reporting readiness. They use a task workspace, the Jira key as branch and a
 dedicated tool set. The shell runs offline. Authenticated tools can fetch
-application repositories, knowledge and issue media. With ordinary intake the
-verified working copy stays local. The separate Docker PR workflow below returns
-PR URLs through `work.status`. Neither workflow merges, transitions Jira or deploys.
+application repositories, knowledge and issue media. The AOF coding chart enables gameRunner with a dedicated aof-previews pod.
+For ordinary assignments the worker moves a backlog item to In Progress and
+requests MR/Review only after confirming the PR. Release fixes keep their
+target status. PRs never merge or deploy the game. One useful progress update
+can go privately to the owner. Every final result, including a blocker, goes
+to the owner without a subscription. Verified builds include a WebM recording
+when it fits the Telegram upload limit.
 
 ### Requests from another agent
 
@@ -118,9 +122,18 @@ The worker checks the assignment, scope, target and Jira evidence again and
 requires fresh game verification. The owner receives verified PR links privately.
 These actions never merge, deploy or approve changes to a shared database.
 
-The separate Kubernetes browser below does not provision builds and cannot issue
-local build evidence. Leave automatic PRs disabled there until a trusted builder
-is available.
+## Kubernetes game builds
+
+Install the agent-runner chart in aof-previews with pinned runner, Postgres and
+browser image digests. Build preview/Cache.Dockerfile as aof-qa-deps:offline
+from the same trusted cache described above, then preview/Runner.Dockerfile
+with preview/ as its context. The game pod has no API token, public route,
+external egress or persistent player data. The worker replaces game-0 for each
+build. It streams the Git snapshots, verifies file hashes on receipt, runs
+changed Java test classes with offline Maven and starts the game on loopback.
+Browser evidence is bound to the pod UID and the source trees. A failed
+verification leaves the task workspace intact for retry. The static preview
+chart below remains separate.
 
 ## Game previews
 

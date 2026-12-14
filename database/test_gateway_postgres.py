@@ -228,7 +228,10 @@ class GatewayPostgresTests(unittest.TestCase):
         self.assertIsNone(queue.claim(self.db, jira=True))
         self.assertEqual(self.db.execute('SELECT attempt,phase FROM coding_runs ORDER BY attempt').fetchall(),
                          [(1, 'cancelled'), (2, 'ready_for_review')])
-        self.assertEqual(self.db.execute('SELECT count(*) FROM outbox').fetchone(), (0,))
+        (actor, event, text), = self.db.execute('SELECT chat_id,event_key,text FROM outbox').fetchall()
+        self.assertEqual((actor,event), (123, 'assignment:'+current['id']+':2:result:0'))
+        self.assertIn('verified',text)
+        self.assertNotIn('obsolete',text)
 
     def test_revoke_cancels_coding_and_regrant_does_not_restore_approval(self):
         from coding import queue

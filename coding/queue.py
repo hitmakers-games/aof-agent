@@ -3,7 +3,7 @@ import json
 import time
 import uuid
 
-from gateway import access, decisions, work
+from gateway import access, decisions, reports, work
 from gateway.jira_intake import automatic
 from gateway.notices import add
 from telegram.storage import put, queue_report, setting
@@ -78,8 +78,8 @@ def finish(db, item, state, result, links=(), *, proposal=None):
             state = 'cancelled' if current['state'] in {'cancelled', 'cancelling'} and not current['held'] else 'held'
         if state == 'awaiting_decision':
             decisions.request(db, item, proposal, item['decision_scope'])
-        if state == 'ready_for_review' and automatic(item) and links:
-            decisions.notify_pr(db, item, links)
+        if automatic(current):
+            reports.outcome(db, dict(current, state=state, result=result), links)
         old_links = json.loads(current['pull_requests'])
         links = list(dict.fromkeys([*old_links, *links]))
         db.execute('UPDATE coding_runs SET phase=?,result=?,updated_at=? WHERE id=?',

@@ -52,6 +52,15 @@ def assignment_context(db, item):
                            for f in fields.get('attachment', [])]}
 
 
+def advance(db, item, destination):
+    try:
+        return jira_intake.transition(db,item,destination)
+    except (OSError,ValueError,KeyError):
+        # A tracker outage must not replay publication or lose verified PRs.
+        print('Jira status update unconfirmed',flush=True)
+        return False
+
+
 def process(item):
     db=connect('/unused')
     try:
@@ -75,6 +84,9 @@ def process(item):
             return
         item['maintenance'] = route
         publish = auto and (bool(route) or handoff.enabled())
+        track = publish and not route and os.environ.get('AOF_GAME_RUNNER')=='true'
+        if track:
+            advance(db,item,'3')
         approved = None
         if publish:
             item['decision_scope'] = details.pop('fingerprint')
@@ -154,6 +166,8 @@ def process(item):
                 if not links:
                     raise ValueError('No verified PR returned.')
                 state = 'ready_for_review'
+                if track and not advance(db,item,'10005'):
+                    summary = 'Не удалось подтвердить статус MR/Review в Jira. '+summary
             except (ValueError, TaskError, AccessError, OSError, KeyError) as error:
                 state = 'blocked'
                 summary += '\nPublication incomplete. ' + (str(error) if isinstance(error,(ValueError,TaskError,AccessError)) else 'Check Jira and GitHub availability.')

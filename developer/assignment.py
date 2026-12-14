@@ -25,14 +25,14 @@ def tools(catalog, maintenance=False):
             if name == 'git':
                 fields = {'action':fields['action'], 'repository':{'type':'string','enum':sorted(APPLICATION_REPOS)}}
             elif name == 'work':
-                fields = {'action':fields['action'], 'description':fields['description']}
+                fields = {'action':fields['action'], 'description':fields['description'], 'notify':{'type':'boolean'}}
             else:
                 fields.pop('text', None)
             schema = dict(schema, properties=fields)
         result.append(dict(tool, inputSchema=schema, description={
             'git':'Check out an application on this Jira branch or inspect its working tree.',
             'memory':'Read shared guidance by repository and path.',
-            'work':'Record progress on this assignment.',
+            'work':'Record progress. Set notify=true once if a private update would help the owner coordinate.',
             'inspect_media':'Open a screenshot or video attached to this issue by attachment_id.',
             'capabilities':'Show the tools available for this assignment.'}[name]))
     if not maintenance and preview.enabled():
@@ -55,7 +55,7 @@ def call(session, name, args):
         actions = {**ACTIONS, 'preview':preview.TOOL['inputSchema']['properties']['action']['enum']} if preview.enabled() else ACTIONS
         return {'issue':item['issue_key'], 'tools':actions, 'workspace':str(session.root)}
     if name == 'preview':
-        if preview.local():
+        if preview.local() or preview.cluster():
             return preview.control(session,item,args)
         result = preview.capture(session, args)
         if args['action'] == 'finish':
@@ -76,6 +76,9 @@ def call(session, name, args):
         with db:
             db.execute("UPDATE work_items SET checkpoint=? WHERE id=? AND state='running' AND attempt=?",
                        (clean(args['description'])[:500], item['id'], item['attempt']))
+            if args.get('notify') is True:
+                from gateway import reports
+                reports.progress(db,item,args['description'])
         return {'status':'progress saved'}
     repository = args.get('repository')
     if repository not in APPLICATION_REPOS or set(args) - {'action','repository'}:
