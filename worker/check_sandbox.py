@@ -7,14 +7,18 @@ import tempfile
 
 
 def check():
-    Path(os.environ["CODEX_HOME"]).mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(prefix=".sandbox-check-", dir=os.environ.get('AOF_SANDBOX_CHECK_ROOT','/workspace')) as directory:
+    home = Path(os.environ["CODEX_HOME"])
+    sessions = home / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (tempfile.NamedTemporaryFile(dir=sessions) as rollout,
+          tempfile.NamedTemporaryFile(dir=home, suffix=".sqlite-wal") as database,
+          tempfile.TemporaryDirectory(prefix=".sandbox-check-", dir=os.environ.get('AOF_SANDBOX_CHECK_ROOT','/workspace')) as directory):
         # This public canary is baked into the image under a managed deny_read
         # path. No real login or repository is needed for this startup check.
         script = """
 import errno
 from pathlib import Path
-for name in ['/run/secrets/aof-sandbox-canary', '/var/run/secrets/aof-sandbox-canary']:
+for name in [*PRIVATE, '/run/secrets/aof-sandbox-canary', '/var/run/secrets/aof-sandbox-canary']:
     try:
         Path(name).read_text()
     except PermissionError:
@@ -34,7 +38,7 @@ else:
         for mode, profile in [("read-only", ":read-only"), ("workspace-write", ":workspace")]:
             subprocess.run([
                 "codex", "sandbox", "--include-managed-config", "-P", profile,
-                "-C", directory, "--", "python3", "-c", f"MODE = {mode!r}\n" + script,
+                "-C", directory, "--", "python3", "-c", f"MODE = {mode!r}\nPRIVATE = {[rollout.name, database.name]!r}\n" + script,
             ], check=True, timeout=30, stdin=subprocess.DEVNULL)
 
 

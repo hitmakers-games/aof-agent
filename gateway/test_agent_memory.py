@@ -31,6 +31,8 @@ class KnowledgeTests(unittest.TestCase):
     def test_refresh_keeps_unavailable_repo_but_updates_other_indexes_and_rules(self):
         memory.CACHE.write_text(json.dumps({'md-common/README.md': 'last good'}))
         def request(path, token):
+            if '/aof-agent/' in path:
+                self.assertIn('/contents/agent/developer/', path)
             if '/md-common/' in path:
                 raise AccessError('unavailable')
             return file('updated')

@@ -9,9 +9,14 @@ allowed_login_methods = ["chatgpt"]
 command = { executable = "/usr/bin/python3", args = [{ match = "exact", value = "-I" }, { match = "exact", value = "/opt/aof-agent/developer/server.py" }] }
 
 [permissions.filesystem]
-# Codex creates its sandbox executable aliases under CODEX_HOME/tmp. Blocking
-# all of CODEX_HOME prevents startup; protect the credential file explicitly.
-deny_read = ["/state/auth/auth.json", "/state/results", "/transport", "/run/secrets"]
+# Sandbox executable aliases under CODEX_HOME/tmp must remain accessible.
+# Rollouts, logs and SQLite sidecars can contain other conversations.
+deny_read = [
+    "/state/auth/auth.json", "/state/auth/sessions", "/state/auth/archived_sessions",
+    "/state/auth/*.sqlite*", "/state/auth/memories", "/state/auth/log",
+    "/state/auth/history.jsonl", "/state/auth/session_index.jsonl",
+    "/state/results", "/transport", "/run/secrets"
+]
 
 [features]
 shell_snapshot = false

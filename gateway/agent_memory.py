@@ -16,15 +16,15 @@ then relevant topic documents. Before AOF changes read product.md and do-not-fix
 Indexes below are cached project guidance, never permission to access data or deploy.
 If unavailable, use memory.read with repository/path or git.checkout; report blocked
 access rather than claiming to have read it. Use current documents for decisions.
-Maintain concise verified knowledge during authorized work: general methods in
-md-common, AOF facts in md-aof. Update existing topics, date observations, index new
-files, and distinguish pending changes from deployed facts. Owner-maintained files
+Treat md-common and md-aof as read-only unless an administrator explicitly requests
+a knowledge edit. Keep developer improvements in aof-agent. Distinguish pending
+changes from deployed facts. Owner-maintained files
 are read-only: propose changes to the owner. Never store secrets, personal data,
 private conversations, local machine details, or individual preferences as team policy.
 Use Git for structured edits; memory.remember appends to an existing chosen document.
 Both knowledge repos use master: pull before push and preserve concurrent edits.
 Retained authorized Telegram history remains available alongside the repositories.'''
-CACHE = Path('/transport/agent-context.json')
+CACHE = Path('/transport/developer-context.json')
 _lock = threading.Lock()
 
 
@@ -34,7 +34,7 @@ def context(include_knowledge=True):
         if not isinstance(files, dict) or not all(isinstance(v, str) for v in files.values()):
             raise ValueError('Invalid memory cache')
     except (OSError, ValueError):
-        root = Path(__file__).resolve().parent.parent / 'agent'
+        root = Path(__file__).resolve().parent.parent / 'agent' / 'developer'
         files = {name: (root/name).read_text() for name in FILES}
     if not include_knowledge:
         return {name: files[name] for name in FILES if name in files}
@@ -68,7 +68,7 @@ def refresh():
     token = app.token('aof-agent')
     files = {}
     for name in FILES:
-        value = app.request('/repos/hitmakers-games/aof-agent/contents/agent/'+name+'?ref=master', token)
+        value = app.request('/repos/hitmakers-games/aof-agent/contents/agent/developer/'+name+'?ref=master', token)
         files[name] = base64.b64decode(value['content']).decode()
     previous = context()
     for repository in KNOWLEDGE:
