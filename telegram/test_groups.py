@@ -138,3 +138,34 @@ class AddressedGroupTests(unittest.TestCase):
             put(self.db, 'jira-report-group', '')
         self.assertTrue(deliver_one(self.db, api))
         api.call.assert_not_called()
+
+    def test_typing_and_progress_follow_authorized_requests_only(self):
+        import time
+        from gateway import tasks
+        from telegram.bot import refresh_typing
+        from worker.chat import interim_reply
+        api = Mock()
+        with self.db:
+            put(self.db, 'engine_state', 'gateway')
+            put(self.db, 'engine_heartbeat', time.time())
+        self.send('ambient')
+        self.send('@DevBot check', chat=-300)
+        self.send('@DevBot check')
+        uid = self.uid
+        deadlines = refresh_typing(self.db, api, now=10)
+        api.call.assert_called_once_with('sendChatAction', chat_id=-100, action='typing', _timeout=2)
+        with self.db:
+            tasks.enqueue(self.db, 99, 'hello', actor=123, chat_id=123)
+        deadlines = refresh_typing(self.db, api, deadlines, now=11)
+        self.assertEqual(api.call.call_args.kwargs['chat_id'], 123)
+        self.assertEqual(api.call.call_count, 2)
+        refresh_typing(self.db, api, deadlines, now=13)
+        self.assertEqual(api.call.call_args.kwargs['chat_id'], -100)
+        interim_reply(self.db, tasks.task(self.db, uid), 'Проверяю')
+        deliver_one(self.db, api)
+        self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'], uid+100)
+        self.assertEqual(api.call.call_args.kwargs['text'], 'Проверяю')
+        tasks.finish(self.db, uid, 'Готово')
+        deliver_one(self.db, api)
+        self.assertEqual(api.call.call_args.kwargs['text'], 'Готово')
+        self.assertNotIn(-100, refresh_typing(self.db, api, now=20))

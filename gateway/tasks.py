@@ -44,7 +44,7 @@ def enqueue(db, update_id, text, kind="message", target=None, component="backend
         from telegram.storage import put
         now = time.time()
         last = float(setting(db, f'chat-recent:{chat_id or actor}:{actor}', '0'))
-        put(db,'chat-ready:'+str(update_id),now + (0.35 if last and now-last<300 else 1.5))
+        put(db,'chat-ready:'+str(update_id),now + (0.35 if last and now-last<300 else 0.5))
     worker_online = time.time() - float(setting(db, "engine_heartbeat", "0")) < 180
     if kind != "message":
         queue_report(db, f"Received #{update_id}: {kind}" + (f" on {target}" if target else "") +

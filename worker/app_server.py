@@ -134,16 +134,22 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
         turn = client.request('turn/start', parameters)['turn']['id']
         deadline = time.monotonic()+timeout
         response = ''
-        interim_budget = 0
+        next_interim = 0
+        next_poll = 0
         while time.monotonic()<deadline:
-            if cancelled and cancelled():
+            # Stream deltas can arrive much faster than a human can steer a turn.
+            now = time.monotonic()
+            poll = not followups or now >= next_poll
+            if poll:
+                next_poll = now + 0.2
+            if poll and cancelled and cancelled():
                 client.request('turn/interrupt', {'threadId': thread, 'turnId': turn}, timeout=10)
                 stopped_by=time.monotonic()+10
                 while time.monotonic()<stopped_by:
                     value=client.notifications.pop(0) if client.notifications else client.receive()
                     if value.get('method')=='turn/completed':break
                 raise TaskCancelled('Stopped; existing files were preserved')
-            if followups:
+            if poll and followups:
                 messages = followups()
                 if messages:
                     text = '\n\n'.join(redact(message['text']) for message in messages)
@@ -154,7 +160,7 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
                         if released: released(messages)
                     else:
                         if accepted: accepted(messages)
-                        interim_budget = 1
+                        next_interim = 0
             value = client.notifications.pop(0) if client.notifications else client.receive()
             method, params = value.get('method'), value.get('params', {})
             if params.get('threadId', thread) != thread or params.get('turnId', turn) != turn:
@@ -169,10 +175,12 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
             elif method == 'item/completed':
                 item = params.get('item', {})
                 if item.get('type') == 'agentMessage':
-                    response = item.get('text', response)
-                    if item.get('phase')=='commentary' and interim and interim_budget:
-                        interim(response)
-                        interim_budget -= 1
+                    if item.get('phase') == 'commentary' and interim:
+                        if now >= next_interim and item.get('text'):
+                            interim(item['text'])
+                            next_interim = now + 45
+                    else:
+                        response = item.get('text', response)
                 elif progress and item.get('type') in {'commandExecution', 'fileChange', 'mcpToolCall'}:
                     progress(item)
             elif method == 'turn/completed':

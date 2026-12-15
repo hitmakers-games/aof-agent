@@ -176,6 +176,9 @@ An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
 requests addressed by @username or a direct reply. The gateway ignores other
 bots, mixed mentions, ambient conversation and group commands.
+Accepted requests show typing in their own chat while queued or running.
+Progress replies in groups target the original message and check the same
+permissions as final replies.
 The owner can opt one approved group into Jira status changes. The persistent
 `jira-report-group` setting holds actor, chat, next poll time and previous
 assignment states by ID and attempt. Seed it with the current states to skip

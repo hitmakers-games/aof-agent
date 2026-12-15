@@ -65,7 +65,7 @@ def build(request, image):
                  '--cache=false', '--push-retry=1'],
         'securityContext': {'runAsUser': 0, 'allowPrivilegeEscalation': False,
             'capabilities': {'drop': ['ALL'], 'add': ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID']}},
-        'resources': {'requests': {'cpu': '500m', 'memory': '512Mi'},
+        'resources': {'requests': {'cpu': '100m', 'memory': '512Mi'},
                       'limits': {'cpu': '1', 'memory': '2Gi', 'ephemeral-storage': '3Gi'}},
         'volumeMounts': [{'name': 'context', 'mountPath': '/context'},
                          {'name': 'registry', 'mountPath': '/kaniko/.docker', 'readOnly': True}]}]

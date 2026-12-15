@@ -55,3 +55,18 @@ class RespondingTests(unittest.TestCase):
         with patch.object(app_server,'Client',return_value=client):
             actual = app_server.run([],{},'.','model','medium','task',review_qa=lambda reply: qa_gap(result(reply)))
         self.assertEqual(actual,response)
+
+    def test_streaming_updates_do_not_poll_for_every_token(self):
+        client = Mock()
+        client.notifications = [{'method':'item/agentMessage/delta'}] * 500
+        for phase, text in [('commentary','Checking'), ('commentary','Still checking'), ('final','Done')]:
+            client.notifications.append({'method':'item/completed','params':{'item':{
+                'type':'agentMessage','phase':phase,'text':text}}})
+        client.notifications.append({'method':'turn/completed','params':{'turn':{'status':'completed'}}})
+        client.request.side_effect = [{}, {'thread':{'id':'one'}}, {'turn':{'id':'first'}}]
+        interim, followups = Mock(), Mock(return_value=[])
+        with patch.object(app_server,'Client',return_value=client), patch.object(app_server.time,'monotonic',return_value=1):
+            final = app_server.run([],{},'.','model','medium','hello',interim=interim,followups=followups)
+        followups.assert_called_once()
+        interim.assert_called_once_with('Checking')
+        self.assertEqual(final, 'Done')

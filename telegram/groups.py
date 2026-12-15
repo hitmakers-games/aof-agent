@@ -57,10 +57,14 @@ def handle(db, update_id, message):
 
 def reply_target(db, chat, actor, event):
     """Old queue entries and unrelated notifications cannot become group messages."""
-    match = re.fullmatch(r'group-reply:(\d+):\d+',event or '')
-    if not match or not enabled(chat) or not access.allowed(db,actor,'developer'):
+    match = re.fullmatch(r'(?:group-reply|group-progress):(\d+):(?:[0-9]+:)?\d+',event or '')
+    return request_target(db, chat, actor, match[1]) if match else None
+
+
+def request_target(db, chat, actor, uid):
+    if not enabled(chat) or not access.allowed(db,actor,'developer'):
         return None
-    uid = match[1]
+    uid = str(uid)
     if setting(db,'group-request:'+uid) != str(chat):
         return None
     if not db.execute("SELECT 1 FROM inbox WHERE update_id=? AND requested_by=? AND chat_id=? AND kind='message'",

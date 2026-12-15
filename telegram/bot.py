@@ -33,24 +33,34 @@ def status_text(db):
     return STATUS
 
 
-def refresh_typing(db, api, next_refresh=0, now=None):
-    people = db.execute("""SELECT DISTINCT COALESCE(chat_id,?) FROM inbox
-                           WHERE status IN ('queued','running') AND COALESCE(chat_id,?)>0 LIMIT 5""",
-                        (setting(db,'owner'),setting(db,'owner'))).fetchall()
-    if not people or not engine_ready(db):
-        return 0
+def refresh_typing(db, api, next_refresh=None, now=None):
+    from telegram.groups import request_target
+    rows = db.execute("""SELECT chat_id, requested_by, update_id FROM inbox
+                         WHERE status IN ('queued','running') AND cancel_requested=0
+                         ORDER BY created_at, update_id""").fetchall()
+    if not rows or not engine_ready(db):
+        return {}
     now = time.monotonic() if now is None else now
-    if now < next_refresh:
-        return next_refresh
-    delay = 4
-    for (actor,) in people:
-        if not private_destination(db, actor):
+    previous = next_refresh or {}
+    deadlines = {}
+    for chat, actor, uid in rows:
+        chat = int(chat or setting(db, 'owner'))
+        if chat in deadlines:
+            continue
+        if chat < 0:
+            if not request_target(db, chat, actor, uid):
+                continue
+        elif not private_destination(db, chat):
+            continue
+        if previous.get(chat, 0) > now:
+            deadlines[chat] = previous[chat]
             continue
         try:
-            api.call('sendChatAction',chat_id=int(actor),action='typing',_timeout=3)
+            api.call('sendChatAction', chat_id=chat, action='typing', _timeout=2)
+            deadlines[chat] = now + 3
         except TelegramError as error:
-            delay=max(delay,error.retry_after)
-    return now+delay
+            deadlines[chat] = now + error.retry_after
+    return deadlines
 
 
 def sync_menu(db, api):
@@ -94,7 +104,7 @@ def serve(state, secret):
     api.call("setMyCommands", commands=menu(None))
     Path("/tmp/telegram-ready").touch()
     print("Telegram connected", flush=True)
-    next_typing = 0
+    next_typing = {}
     while True:
         try:
             from telegram.media import process_one as transfer_one
@@ -103,7 +113,7 @@ def serve(state, secret):
             delivered = deliver_one(db, api)
             next_typing = refresh_typing(db, api, next_typing)
             updates = api.call("getUpdates", offset=int(setting(db, "offset", "0")),
-                               timeout=0 if delivered else 2, limit=20,
+                               timeout=0 if delivered else (1 if next_typing else 2), limit=20,
                                allowed_updates=["message", "edited_message", "callback_query"])
             for update in updates:
                 notice = handle_update(db, update)

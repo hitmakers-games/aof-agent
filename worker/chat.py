@@ -203,8 +203,14 @@ def mark_responding(db, request_id):
 
 
 def interim_reply(db, item, text):
-    if text.strip() and text.strip()!='[[SILENT]]':
-        with db:queue_report(db,redact(text),item['chat_id'],authorized_by=item['requested_by'],required_role='viewer')
+    if not text.strip() or text.strip().startswith(('[[', '{')):
+        return
+    event = None
+    if (item['chat_id'] or 0) < 0:
+        event = f"group-progress:{item['update_id']}:{time.time_ns()}"
+    with db:
+        queue_report(db, redact(text), item['chat_id'], authorized_by=item['requested_by'],
+                     required_role='viewer', event_key=event)
 
 
 def model_reply(prompt, cancelled=None, actor=None, chat_id=None, request_id=None, model_options=None,
