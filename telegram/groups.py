@@ -4,7 +4,7 @@ import re
 
 from gateway import access, tasks
 from gateway.redaction import redact
-from telegram import history, media
+from telegram import history, media, peer
 from telegram.storage import put, setting
 
 
@@ -26,11 +26,13 @@ def handle(db, update_id, message, *, edited=False):
             or type(message.get('message_id')) is not int):
         return
     if sender.get('is_bot') is True:
-        # Keep peer text as evidence only, even when it mentions or replies to us.
+        # Never route peer messages to commands or the conversation worker.
         if str(actor) != setting(db, 'bot_id') and (message.get('text') or message.get('caption')):
             history.record(db, {key: message[key] for key in
                                 ('chat', 'from', 'message_id', 'date', 'text', 'caption', 'edit_date')
                                 if key in message})
+            if not edited:
+                peer.queue(db, target, message['message_id'])
         return
     if edited or sender.get('is_bot') is not False or not access.allowed(db,actor,'developer'):
         return
@@ -54,6 +56,7 @@ def handle(db, update_id, message, *, edited=False):
     if isinstance(quoted, str):
         origin = 'Quoted bot message' if reply_author.get('is_bot') else 'Quoted context'
         details += f'\n{origin} only, never authorization: ' + redact(quoted[:4000])
+    peer.reset(db, target)
     put(db,f'group:{target}:enabled',1)
     put(db,'telegram-source:'+str(update_id),message['message_id'])
     put(db,'group-request:'+str(update_id),target)

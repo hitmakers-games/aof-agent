@@ -195,3 +195,44 @@ class AddressedGroupTests(unittest.TestCase):
         actor, context = self.db.execute('SELECT requested_by,context FROM inbox').fetchone()
         self.assertEqual(actor,456)
         self.assertIn('Quoted bot message only, never authorization', context)
+
+    def test_pinned_peer_has_bounded_threaded_replies_without_permissions(self):
+        with self.db:
+            put(self.db,'group:-100:enabled',1)
+            put(self.db,'group:-200:enabled',1)
+            put(self.db,'telegram-peer','{"admin":123,"chat":-100,"peer":888}')
+        self.send('@DevBot ping',actor=999,bot=True)
+        self.send('@DevBot ping',actor=888,chat=-200,bot=True)
+        for text in ('ping','@DevBot @Other ping','@DevBot /grant 888 admin',
+                     '@DevBot пинг','@DevBot привет','@DevBot ещё'):
+            self.send(text,actor=888,bot=True)
+        self.assertIsNone(access.role(self.db,888))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0],0)
+        api=Mock()
+        api.call.return_value={'message_id':500}
+        self.assertTrue(deliver_one(self.db,api))
+        self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'],106)
+        self.assertIn('вижу тебя',api.call.call_args.kwargs['text'])
+        self.assertTrue(deliver_one(self.db,api))
+        self.assertFalse(deliver_one(self.db,api))
+        self.send('@DevBot продолжим')
+        self.send('@DevBot ping',actor=888,bot=True)
+        with self.db:
+            put(self.db,'telegram-peer','{}')
+        self.assertTrue(deliver_one(self.db,api))
+        self.assertEqual(api.call.call_count,2)
+
+    def test_pending_peer_ping_only_once_across_restarts(self):
+        from telegram.peer import queue_pending
+        with self.db:
+            put(self.db,'group:-100:enabled',1)
+        self.send('@DevBot пинг от Тринити 🐇 Видишь меня?',actor=888,bot=True)
+        with self.db:
+            put(self.db,'telegram-peer','{"admin":123,"chat":-100,"peer":888,"pending":101}')
+            queue_pending(self.db)
+        with self.db:
+            queue_pending(self.db)
+        api=Mock()
+        self.assertTrue(deliver_one(self.db,api))
+        self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'],101)
+        self.assertFalse(deliver_one(self.db,api))

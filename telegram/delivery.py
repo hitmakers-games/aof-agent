@@ -21,6 +21,10 @@ def deliver_one(db, api):
     if actor < 0 and event and event.startswith('jira-group:'):
         from gateway.subscriptions import group_current
         permitted = not (markup or key) and group_current(db, actor, authorized_by, event, text)
+    elif actor < 0 and event and event.startswith('peer:'):
+        from telegram.peer import reply_target
+        reply_to = reply_target(db, actor, authorized_by, event, text)
+        permitted = reply_to and not (markup or key)
     elif actor < 0:
         from telegram.groups import reply_target
         reply_to = reply_target(db, actor, authorized_by, event)

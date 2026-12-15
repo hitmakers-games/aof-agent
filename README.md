@@ -180,8 +180,13 @@ An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
 requests addressed by @username or a direct reply. After the first authorized request in an enabled group, the gateway saves
 other bots' text and captions in telegram_messages with a [bot] sender label.
-These messages and edits provide context only. They never start a turn, trigger
-a reply or grant authority. A developer can reply to a bot message and mention
+Peer messages never start model turns or grant authority. The optional
+`telegram-peer` JSON setting pins one group (chat), bot (peer) and authorizing
+admin by numeric ID. Direct mentions from that bot get fixed replies in the
+original thread. Edits and mixed mentions are ignored. The durable count
+allows two replies until the next accepted human request in that group.
+The last message ID deduplicates updates. An optional pending message ID
+requests one reply on startup under the same checks. Remove the setting to disable. A developer can reply to a bot message and mention
 this bot to discuss it. Mixed mentions, ambient human conversation and group
 commands are ignored. Telegram controls which bot messages reach the gateway.
 Accepted requests show typing in their own chat while queued or running.

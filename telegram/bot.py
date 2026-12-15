@@ -100,6 +100,8 @@ def serve(state, secret):
         access.configure_admin(db, admin_id)
         put(db, "bot_id", me["id"])
         put(db, "bot_username", me['username'])
+        from telegram.peer import queue_pending
+        queue_pending(db)
     Path("/tmp/bot-identity.json").write_text(json.dumps({"username": me["username"]}))
     api.call("setMyCommands", commands=menu(None))
     Path("/tmp/telegram-ready").touch()
