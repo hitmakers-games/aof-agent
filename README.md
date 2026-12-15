@@ -131,7 +131,12 @@ with preview/ as its context. The game pod has no API token, public route,
 external egress or persistent player data. The worker replaces game-0 for each
 build. It streams the Git snapshots, verifies file hashes on receipt, runs
 changed Java test classes with offline Maven and starts the game on loopback.
-Browser evidence is bound to the pod UID and the source trees. A failed
+Browser evidence is bound to the pod UID and the source trees.
+Before uploading sources the worker stores the run ID and pod UID in the
+`cluster-preview-owner` setting. Between assignments and after recovery the
+serial executor deletes only that UID and retries transient failures. The
+StatefulSet recreates an empty runner with the same resource requests.
+Recordings and QA receipts are stored outside the disposable pod. A failed
 verification leaves the task workspace intact for retry. The static preview
 chart below remains separate.
 

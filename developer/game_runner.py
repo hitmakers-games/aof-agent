@@ -13,6 +13,9 @@ from developer.kubernetes import Kubernetes
 from gateway.redaction import redact
 from repositories.github_app import NoRedirects
 from telegram.media import LIMIT
+from telegram.storage import put, setting
+
+CLEANUP = "cluster-preview-owner"
 
 PATHS = {
     'aof-back': ['src','pom.xml'],
@@ -21,28 +24,52 @@ PATHS = {
 }
 
 
-def pod():
+def pod(*, missing_ok=False):
     # Keep the UID inside the trusted process. The chat Kubernetes tool masks it.
     raw = subprocess.check_output(['kubectl','--kubeconfig',str(Kubernetes().kubeconfig),
-            '-n','aof-previews','get','pod','game-0','-o','json','--request-timeout=12s'],
+            '-n','aof-previews','get','pod','game-0','-o','json','--request-timeout=12s',
+            '--ignore-not-found='+str(missing_ok).lower()],
             env={'PATH':os.environ['PATH']},timeout=16,stderr=subprocess.DEVNULL)
-    return json.loads(raw)
+    return None if missing_ok and not raw.strip() else json.loads(raw)
+
+
+def discard(uid):
+    # Replacements reuse the name. The API must compare the UID atomically.
+    if not uid:
+        raise ValueError('Missing preview UID')
+    options = {'apiVersion':'v1', 'kind':'DeleteOptions', 'preconditions':{'uid':uid}}
+    subprocess.run(['kubectl','--kubeconfig',str(Kubernetes().kubeconfig),
+                    'delete','--raw=/api/v1/namespaces/aof-previews/pods/game-0',
+                    '-f','-','--request-timeout=20s'],
+                   input=json.dumps(options).encode(), check=True, timeout=25,
+                   capture_output=True, env={'PATH':os.environ['PATH']})
+
+
+def cleanup(db, owner):
+    # Called only by the serial worker between tasks, including after recovery.
+    if setting(db, CLEANUP) != owner:
+        return
+    uid = json.loads(owner)['uid']
+    current = pod()['metadata']
+    if current['uid'] == uid and not current.get('deletionTimestamp'):
+        discard(uid)
+    with db:
+        db.execute('DELETE FROM settings WHERE key=? AND value=?', (CLEANUP, owner))
 
 
 def fresh():
-    old = pod()['metadata']['uid']
-    # RBAC permits replacement of this one disposable pod only. The worker
-    # never supplies an image, pod spec, command or database configuration.
-    subprocess.run(['kubectl','--kubeconfig',str(Kubernetes().kubeconfig),'-n','aof-previews',
-                    'delete','pod','game-0','--wait=false','--request-timeout=20s'],
-                   check=True,timeout=25,capture_output=True,env={'PATH':os.environ['PATH']})
+    # A previous cleanup may still be replacing the pod.
+    current = (pod(missing_ok=True) or {}).get('metadata')
+    old = current['uid'] if current else None
+    if current and not current.get('deletionTimestamp'):
+        discard(old)
     for _ in range(60):
         time.sleep(2)
         try:
             p = pod()
         except (ValueError,RuntimeError,subprocess.SubprocessError):
             continue
-        if p['metadata']['uid']!=old and any(c['type']=='Ready' and c['status']=='True'
+        if p['metadata']['uid']!=old and not p['metadata'].get('deletionTimestamp') and any(c['type']=='Ready' and c['status']=='True'
                                               for c in p['status'].get('conditions',[])):
             return p['metadata']['uid'], p['status']['podIP']
     raise ValueError('The replacement game pod did not become ready.')
@@ -92,8 +119,11 @@ def files(path, tree, paths):
     return result
 
 
-def build(root, sources):
+def build(root, sources, db, run):
     uid,ip = fresh()
+    # Persist before streaming any source, so a failed build is cleaned up too.
+    with db:
+        put(db, CLEANUP, json.dumps({'run':run, 'uid':uid}))
     tests=[]
     for repo,paths in PATHS.items():
         path = root/repo

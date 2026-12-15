@@ -115,7 +115,7 @@ def control(session,item,args):
     if cluster():
         from developer import game_runner
         if action=='build':
-            state['pod'], result = game_runner.build(session.root,state['sources'])
+            state['pod'], result = game_runner.build(session.root,state['sources'],db,run)
             with db:
                 put(db,key,json.dumps(state))
             return result

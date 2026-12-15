@@ -54,3 +54,29 @@ class PreviewTest(unittest.TestCase):
         self.assertIn(self.session.root, Path(clip['path']).parents)
         with self.assertRaisesRegex(ValueError,'Invalid preview response'):
             preview.capture(self.session, {'action':'snapshot'})
+
+
+class ClusterCleanupTest(unittest.TestCase):
+    def test_failed_build_is_reclaimed_without_deleting_its_replacement(self):
+        from developer import game_runner as runner
+        from telegram.storage import connect, setting
+        import subprocess
+        import json
+        db = connect(':memory:')
+        self.addCleanup(db.close)
+        with patch.object(runner,'fresh',return_value=('old','localhost')), \
+             patch.object(runner,'files',side_effect=ValueError('bad source')):
+            with self.assertRaisesRegex(ValueError,'bad source'):
+                runner.build(Path('.'), {'aof-back':{'tree':'broken'}}, db, 'run')
+        owner = setting(db,runner.CLEANUP)
+        self.assertEqual(json.loads(owner),{'run':'run','uid':'old'})
+        with patch.object(runner,'pod') as pod, patch.object(runner,'discard') as discard:
+            pod.return_value={'metadata':{'uid':'old'}}
+            discard.side_effect=subprocess.TimeoutExpired('kubectl',25)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                runner.cleanup(db,owner)
+            self.assertEqual(setting(db,runner.CLEANUP),owner)
+            pod.return_value={'metadata':{'uid':'new'}}
+            runner.cleanup(db,owner)
+            discard.assert_called_once_with('old')
+            self.assertIsNone(setting(db,runner.CLEANUP))

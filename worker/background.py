@@ -10,7 +10,7 @@ import threading
 from coding import queue
 from coding.publish import qa_gap, result as read_result
 from developer.session import workspace
-from developer import delivery as handoff, maintenance
+from developer import delivery as handoff, maintenance, game_runner
 from repositories.github_app import AccessError
 from developer.jira import Jira
 from gateway import agent_memory, decisions, delegation, jira_intake, recall, work
@@ -194,6 +194,16 @@ def process(item):
         db.close()
 
 
+def release_preview(owner):
+    db = connect('/unused')
+    try:
+        game_runner.cleanup(db, owner)
+    except Exception as error:
+        print('Preview cleanup pending: '+type(error).__name__, flush=True)
+    finally:
+        db.close()
+
+
 def main():
     os.umask(0o077)
     with open('/workspace/.background.lock','a') as lock:
@@ -208,11 +218,20 @@ def main():
             threading.Thread(target=jira_intake.follow,args=(auto,),daemon=True).start()
         with ThreadPoolExecutor(max_workers=1) as pool:
             running=set()
+            cluster = os.environ.get('AOF_GAME_RUNNER') == 'true'
+            retry_at = 0
             while True:
                 running={future for future in running if not future.done()}
                 if not running:
-                    item=queue.claim(db,jira=auto)
-                    if item:running.add(pool.submit(process,item))
+                    owner = setting(db, game_runner.CLEANUP) if cluster else None
+                    if owner and time.monotonic() >= retry_at:
+                        running.add(pool.submit(release_preview,owner))
+                        retry_at = time.monotonic() + 30
+                    else:
+                        item=queue.claim(db,jira=auto)
+                        if item:
+                            retry_at = 0
+                            running.add(pool.submit(process,item))
                 queue.heartbeat(db)
                 Path('/tmp/executor-ready').touch()
                 time.sleep(1)
