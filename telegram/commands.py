@@ -18,7 +18,7 @@ def help_text(db, actor):
     role = access.role(db, actor)
     lines = ['/' + item['command'] + ' — ' + item['description'] for item in menu(role)]
     if role == 'admin':
-        lines = [line.replace('/grant —', '/grant ID viewer|developer —').replace('/revoke —', '/revoke ID —') for line in lines]
+        lines = [line.replace('/grant —', '/grant ID viewer|developer|admin —').replace('/revoke —', '/revoke ID —') for line in lines]
     return '\n'.join(lines)
 
 
@@ -41,4 +41,4 @@ def dispatch(db, actor, head, argument):
                     return ''
             return work.describe(db, actor, item['id'])
         return 'Telegram bot online.'
-    return access.command(db, actor, head, argument)
+    return access.command(db, actor, head, argument, private_chat=True)

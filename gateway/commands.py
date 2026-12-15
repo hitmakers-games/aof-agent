@@ -42,7 +42,7 @@ def dispatch(db, update_id, text, actor=None, context=None, chat_id=None):
     head = parts[0].split('@', 1)[0].lower()
     argument = parts[1].strip() if len(parts)==2 else ''
     if head in {'/grant','/revoke','/users','/whoami'}:
-        return access.command(db, actor, head, argument)
+        return access.command(db, actor, head, argument, private_chat=chat_id == actor)
     if head in {'/start','/help'}:
         help_message = help_text(db, actor)
         if head == '/start':

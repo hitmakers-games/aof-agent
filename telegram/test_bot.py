@@ -34,6 +34,26 @@ class BotTests(unittest.TestCase):
             bot.access.configure_admin(self.db, '123')
         self.handle(message(1, '/start'))
 
+    def test_private_admin_grant_downgrade_and_revocation(self):
+        self.pair()
+        self.handle(message(2, '/grant 456 admin'))
+        self.assertEqual(bot.access.role(self.db, 456), 'admin')
+        with self.db:
+            bot.access.configure_admin(self.db, '123')
+        self.handle(message(3, '/grant 789 admin', 456))
+        self.assertEqual(bot.access.role(self.db, 789), 'admin')
+        self.handle(message(4, '/revoke 123', 456))
+        self.handle(message(5, '/grant 123 viewer', 456))
+        self.assertEqual(bot.access.role(self.db, 123), 'admin')
+        self.handle(message(6, 'pending admin request', 456))
+        self.handle(message(7, '/grant 456 developer'))
+        self.assertEqual(bot.access.role(self.db, 456), 'developer')
+        self.assertEqual(self.db.execute('SELECT status FROM inbox WHERE update_id=6').fetchone(), ('cancelled',))
+        self.handle(message(8, '/grant 456 admin', 456))
+        self.assertEqual(bot.access.role(self.db, 456), 'developer')
+        self.handle(message(9, '/revoke 789'))
+        self.assertIsNone(bot.access.role(self.db, 789))
+
     def test_help_shows_status_with_an_optional_issue_key(self):
         self.pair()
         self.handle(message(2, '/help'))

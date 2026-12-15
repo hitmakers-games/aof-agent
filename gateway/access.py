@@ -18,7 +18,7 @@ def role(db, user_id):
     row = db.execute('SELECT role FROM members WHERE user_id=? AND active=1', (user_id,)).fetchone()
     if not row:
         return None
-    return {'operator': 'developer', 'viewer': 'viewer'}.get(row[0])
+    return {'operator': 'developer', 'viewer': 'viewer', 'admin': 'admin'}.get(row[0])
 
 
 def allowed(db, user_id, minimum='viewer'):
@@ -64,15 +64,15 @@ def configure_admin(db, value):
 
 def grant(db, actor, target, target_role):
     require(db, actor, 'admin')
-    if target_role not in {'viewer', 'developer'} or not 0 < target < 2**63:
-        raise ValueError('Usage: /grant numeric_user_id viewer|developer')
+    if target_role not in {'viewer', 'developer', 'admin'} or not 0 < target < 2**63:
+        raise ValueError('Usage: /grant numeric_user_id viewer|developer|admin')
     if str(target) == setting(db, 'owner'):
         raise ValueError('The original owner cannot be demoted.')
     old = role(db, target)
     db.execute('''INSERT INTO members(user_id,role,active,invited_by,created_at) VALUES (?,?,1,?,?)
                   ON CONFLICT(user_id) DO UPDATE SET role=excluded.role,active=1,invited_by=excluded.invited_by''',
                (target, 'operator' if target_role == 'developer' else target_role, actor, time.time()))
-    if LEVEL.get(old, 0) > LEVEL[target_role] and target_role == 'viewer':
+    if LEVEL.get(old, 0) > LEVEL[target_role]:
         stop_authorized_work(db, target)
     put(db, f'menu-pending:{target}', 1)
     audit(db, actor, 'access.grant', target, {'role': target_role})
@@ -103,7 +103,7 @@ def revoke(db, actor, target):
     return f'{target}: access revoked. Pending approvals and requests were stopped.'
 
 
-def command(db, actor, head, argument):
+def command(db, actor, head, argument, *, private_chat=False):
     if head == '/whoami':
         return f'Your Telegram user ID: {actor}\nRole: {role(db, actor) or "no access"}'
     require(db, actor, 'admin')
@@ -119,7 +119,9 @@ def command(db, actor, head, argument):
     if not 0 < target < 2**63:
         raise ValueError('Use a positive numeric Telegram user ID.')
     if head == '/grant' and len(args) == 2:
+        if args[1] == 'admin' and not private_chat:
+            raise ValueError('Grant admin access in a private Telegram chat.')
         return grant(db, actor, target, args[1])
     if head == '/revoke' and len(args) == 1:
         return revoke(db, actor, target)
-    raise ValueError('Usage: /grant id viewer|developer or /revoke id')
+    raise ValueError('Usage: /grant id viewer|developer|admin or /revoke id')

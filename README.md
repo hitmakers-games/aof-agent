@@ -170,8 +170,12 @@ verify the authenticated routes and keep the preview available through review.
 Set the `admin-id` key in the mounted Telegram Secret to the administrator's numeric
 Telegram user ID alongside `token`. The gateway requires this key at startup.
 The first rollout of this policy, or changing that ID, starts a new access list.
-Restarts with the same ID preserve grants. In a private chat the admin can use
-`/grant ID viewer`, `/grant ID developer`, `/users`, and `/revoke ID`.
+Restarts with the same ID preserve grants. In a private chat admins can use
+`/grant ID viewer`, `/grant ID developer`, `/grant ID admin`, `/users`, and `/revoke ID`.
+Delegated admins have full administrative access, including infrastructure,
+private history and granting other admins. The configured owner alone confirms
+critical Jira decisions and cannot be demoted or revoked through the bot.
+Grant a lower role to downgrade an admin and stop their pending work.
 An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
 requests addressed by @username or a direct reply. The gateway ignores other
