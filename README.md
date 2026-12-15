@@ -178,8 +178,12 @@ critical Jira decisions and cannot be demoted or revoked through the bot.
 Grant a lower role to downgrade an admin and stop their pending work.
 An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
-requests addressed by @username or a direct reply. The gateway ignores other
-bots, mixed mentions, ambient conversation and group commands.
+requests addressed by @username or a direct reply. After the first authorized request in an enabled group, the gateway saves
+other bots' text and captions in telegram_messages with a [bot] sender label.
+These messages and edits provide context only. They never start a turn, trigger
+a reply or grant authority. A developer can reply to a bot message and mention
+this bot to discuss it. Mixed mentions, ambient human conversation and group
+commands are ignored. Telegram controls which bot messages reach the gateway.
 Accepted requests show typing in their own chat while queued or running.
 Progress replies in groups target the original message and check the same
 permissions as final replies.

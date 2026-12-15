@@ -63,6 +63,15 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(first['messages'][0]['text'], 'two')
         self.assertEqual(second['messages'][0]['text'], 'one')
 
+    def test_group_history_tool_finds_peer_bot_text(self):
+        service = Developer.__new__(Developer)
+        service.db, service.actor, service.chat, service.jira_run = self.db, 11, -20, None
+        with self.db:
+            record(self.db, {'chat': {'id': -20}, 'from': {'id': 42, 'is_bot': True, 'username': 'PeerBot'},
+                             'message_id': 9, 'text': 'Earlier review'})
+        result = service.call('telegram_history', {'query': 'review'})
+        self.assertEqual(result['messages'][0]['sender'], '[bot] PeerBot')
+
     def test_group_scope_even_for_admin(self):
         service = Developer.__new__(Developer)
         service.db, service.actor, service.chat, service.jira_run = self.db, 10, -20, None

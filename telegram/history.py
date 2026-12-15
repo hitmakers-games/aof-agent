@@ -29,6 +29,8 @@ def record(db, message):
     if title:
         put(db,f'telegram:chat:{chat_id}:title',str(title)[:200])
     name=sender.get('username') or ' '.join(sender.get(key,'') for key in ('first_name','last_name')).strip()
+    if sender.get('is_bot') is True:
+        name = '[bot] ' + (sender.get('username') or str(sender.get('id')))
     db.execute('''INSERT INTO telegram_messages VALUES (?,?,?,?,?,?,?)
         ON CONFLICT(chat_id,message_id) DO UPDATE SET text=excluded.text,edited=excluded.edited''',
         (chat_id,message_id,sender.get('id'),name[:200],message.get('date',time.time()),text[:32000],int('edit_date' in message)))

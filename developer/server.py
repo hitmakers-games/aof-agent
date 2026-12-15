@@ -1,6 +1,7 @@
 """Trusted stdio tools for the developer conversation; no credentials in replies."""
 import sys
-sys.path.insert(0,'/opt/aof-agent')
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import json
 import os
@@ -13,7 +14,7 @@ from developer.kubernetes import Kubernetes,clean
 from developer.session import workspace
 from gateway import access
 from gateway.redaction import redact
-from telegram.history import read,chats
+from telegram.history import read as read_history, chats
 from telegram.storage import connect,put,setting
 
 
@@ -199,7 +200,7 @@ class Developer:
                 access.require(self.db,self.actor,'admin')
             if self.kubernetes is None:self.kubernetes=Kubernetes()
             result=self.kubernetes.execute(**args)
-        elif name=='telegram_history':result=read(self.db,self.actor,self.chat,**args)
+        elif name=='telegram_history':result=read_history(self.db,self.actor,self.chat,**args)
         elif name=='telegram_chats':result=chats(self.db,self.actor,self.chat)
         else:raise ValueError('Unknown developer tool')
         with self.db:

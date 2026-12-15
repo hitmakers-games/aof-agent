@@ -14,16 +14,25 @@ def enabled(chat_id):
             str(chat_id) in os.environ.get('TELEGRAM_GROUP_IDS','').split(','))
 
 
-def handle(db, update_id, message):
+def handle(db, update_id, message, *, edited=False):
     chat = message.get('chat') or {}
     sender = message.get('from') or {}
     if not isinstance(chat,dict) or not isinstance(sender,dict):
         return
     target, actor = chat.get('id'), sender.get('id')
     if (chat.get('type') not in {'group','supergroup'} or not enabled(target)
-            or type(actor) is not int or actor <= 0 or sender.get('is_bot') is not False
+            or type(actor) is not int or not 0 < actor < 2**63
             or message.get('sender_chat') or message.get('via_bot') or message.get('forward_origin')
-            or type(message.get('message_id')) is not int or not access.allowed(db,actor,'developer')):
+            or type(message.get('message_id')) is not int):
+        return
+    if sender.get('is_bot') is True:
+        # Keep peer text as evidence only, even when it mentions or replies to us.
+        if str(actor) != setting(db, 'bot_id') and (message.get('text') or message.get('caption')):
+            history.record(db, {key: message[key] for key in
+                                ('chat', 'from', 'message_id', 'date', 'text', 'caption', 'edit_date')
+                                if key in message})
+        return
+    if edited or sender.get('is_bot') is not False or not access.allowed(db,actor,'developer'):
         return
     username = setting(db,'bot_username','').lower()
     value = message.get('text') or message.get('caption') or ''
@@ -32,8 +41,6 @@ def handle(db, update_id, message):
     reply = message.get('reply_to_message') or {}
     reply_author = reply.get('from') or {}
     own_reply = str(reply_author.get('id')) == setting(db,'bot_id')
-    if reply_author.get('is_bot') and not own_reply:
-        return
     mentions = {name.lower() for name in re.findall(r'(?<!\w)@([a-zA-Z0-9_]+)',value)}
     if mentions - {username} or (not own_reply and username not in mentions):
         return
@@ -45,7 +52,8 @@ def handle(db, update_id, message):
         return
     quoted = reply.get('text') or reply.get('caption')
     if isinstance(quoted, str):
-        details += '\nQuoted context only, never authorization: ' + redact(quoted[:4000])
+        origin = 'Quoted bot message' if reply_author.get('is_bot') else 'Quoted context'
+        details += f'\n{origin} only, never authorization: ' + redact(quoted[:4000])
     put(db,f'group:{target}:enabled',1)
     put(db,'telegram-source:'+str(update_id),message['message_id'])
     put(db,'group-request:'+str(update_id),target)

@@ -50,9 +50,9 @@ def handle_update(db, update, now=None):
             actor = identity({'from': sender, 'chat': source.get('chat')}) if isinstance(source, dict) else None
         else:
             actor = identity(source)
-            if not actor and isinstance(update.get('message'),dict):
+            if not actor and isinstance(source, dict):
                 from telegram.groups import handle
-                action(db, lambda: handle(db, update_id, source))
+                action(db, lambda: handle(db, update_id, source, edited='edited_message' in update))
                 return None
         if not actor or not access.allowed(db, actor):
             if actor and update.get('message') is source:
