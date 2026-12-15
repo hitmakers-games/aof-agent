@@ -176,6 +176,12 @@ An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
 requests addressed by @username or a direct reply. The gateway ignores other
 bots, mixed mentions, ambient conversation and group commands.
+The owner can opt one approved group into Jira status changes. The persistent
+`jira-report-group` setting holds actor, chat, next poll time and previous
+assignment states by ID and attempt. Seed it with the current states to skip
+old reports. Clear it to unsubscribe. Delivery rechecks the owner, group,
+assignment and status. Only issue keys, known statuses and review PR links
+are shared. Private reports and recordings stay private.
 Access commands, help, and status run directly in the Telegram gateway.
 The shared Helm chart is in `aof-infra/k8s/agent-telegram`; the AOF release uses
 `aof-values.yaml`. Another bot uses a distinct release, token, admin ID, and

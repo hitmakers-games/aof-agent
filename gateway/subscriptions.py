@@ -1,5 +1,6 @@
 """Opt-in task reports stored in existing settings; one digest per destination."""
 import json
+import re
 import time
 
 from gateway import access, work
@@ -23,6 +24,7 @@ def watch(db, actor, chat, topic, enabled=True, minutes=0, events='changes'):
 
 def flush(db, now=None):
     now=now or time.time()
+    flush_group(db, now)
     rows=db.execute("SELECT key,value FROM settings WHERE key LIKE 'subscription:%'").fetchall()
     destinations={}
     for key,value in rows:
@@ -48,3 +50,62 @@ def flush(db, now=None):
         put(db,key,json.dumps(entry))
     for (actor,chat),lines in destinations.items():
         queue_report(db,'\n'.join(sorted(lines))[:3500],chat,authorized_by=actor,required_role='operator')
+
+
+GROUP_STATES = {
+    'queued': 'в очереди', 'running': 'в работе', 'ready_for_review': 'готово к ревью',
+    'completed': 'выполнено', 'failed': 'ошибка при выполнении', 'blocked': 'работа заблокирована',
+    'interrupted': 'работа прервалась', 'awaiting_decision': 'жду решения владельца',
+    'awaiting_approval': 'жду подтверждения', 'held': 'на паузе', 'declined': 'отклонено',
+    'cancelled': 'отменено',
+}
+
+
+def group_text(item):
+    if (not item or item['source'] != 'jira' or not item['assigned'] or item.get('deleted_at')
+            or item['state'] not in GROUP_STATES or not re.fullmatch(r'AOF-[0-9]+', item['issue_key'])):
+        return None
+    lines = [item['issue_key'] + ' — ' + GROUP_STATES[item['state']]]
+    if item['state'] == 'ready_for_review':
+        lines.extend(url for url in json.loads(item['pull_requests'])
+                     if re.fullmatch(r'https://github\.com/hitmakers-games/[a-z0-9-]+/pull/[0-9]+', url))
+    return '\n'.join(lines)
+
+
+def flush_group(db, now):
+    raw = setting(db, 'jira-report-group')
+    if not raw:
+        return
+    config = json.loads(raw)
+    actor, chat = config['actor'], config['chat']
+    if config['next'] > now or not access.allowed(db, actor, 'admin'):
+        return
+    previous = config['previous']
+    current = {}
+    rows = db.execute("SELECT id,state,attempt FROM work_items WHERE source='jira' AND assigned=1").fetchall()
+    for uid, state, attempt in rows:
+        current[uid] = [state, attempt]
+        if previous.get(uid) == current[uid]:
+            continue
+        text = group_text(work.get(db, uid))
+        if text:
+            event = f'jira-group:{uid}:{attempt}:{state}:{time.time_ns()}'
+            queue_report(db, text, chat, required_role='admin', authorized_by=actor, event_key=event)
+    config.update(previous=current, next=now+30)
+    db.execute("UPDATE settings SET value=? WHERE key='jira-report-group' AND value=?",
+               (json.dumps(config), raw))
+
+
+def group_current(db, chat, actor, event, text):
+    from telegram.groups import enabled
+    config = json.loads(setting(db, 'jira-report-group') or '{}')
+    if (not enabled(chat) or config.get('chat') != chat or config.get('actor') != actor
+            or not access.allowed(db, actor, 'admin')):
+        return False
+    parts = event.split(':')
+    if len(parts) != 6:
+        return False
+    _, uid, attempt, state, _, _ = parts
+    item = work.get(db, uid)
+    return bool(item and item['state'] == state and str(item['attempt']) == attempt
+                and group_text(item) == text)

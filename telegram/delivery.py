@@ -18,7 +18,10 @@ def deliver_one(db, api):
     actor = int(actor)
     public_id = minimum == 'public-id'
     reply_to = None
-    if actor < 0:
+    if actor < 0 and event and event.startswith('jira-group:'):
+        from gateway.subscriptions import group_current
+        permitted = not (markup or key) and group_current(db, actor, authorized_by, event, text)
+    elif actor < 0:
         from telegram.groups import reply_target
         reply_to = reply_target(db, actor, authorized_by, event)
         permitted = reply_to and not key and access.allowed(db,authorized_by,minimum)

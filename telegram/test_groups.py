@@ -106,3 +106,35 @@ class AddressedGroupTests(unittest.TestCase):
         with self.db: access.revoke(self.db,123,456)
         deliver_one(self.db,api)
         api.call.assert_called_once()
+
+    def test_jira_group_changes_are_scoped_and_rechecked(self):
+        import json
+        from gateway import subscriptions, work
+        api = Mock()
+        with self.db:
+            config = dict(actor=123, chat=-100, next=0, previous={})
+            put(self.db, 'jira-report-group', json.dumps(config))
+            work.create(self.db, 123, 'private task')
+            item = work.create(self.db, None, 'private details', source='jira', issue_key='AOF-123')
+            self.db.execute("UPDATE work_items SET assigned=1,state='running' WHERE id=?", (item['id'],))
+            subscriptions.flush(self.db, 100)
+            subscriptions.flush(self.db, 131)
+        self.assertTrue(deliver_one(self.db, api))
+        self.assertEqual(api.call.call_args.kwargs['chat_id'], -100)
+        self.assertEqual(api.call.call_args.kwargs['text'], 'AOF-123 — в работе')
+        self.assertFalse(deliver_one(self.db, api))
+        with self.db:
+            self.db.execute("UPDATE work_items SET state='ready_for_review' WHERE id=?", (item['id'],))
+            url = 'https://github.com/hitmakers-games/aof-back/pull/42'
+            self.db.execute('UPDATE work_items SET pull_requests=? WHERE id=?',
+                            (json.dumps([url, 'https://example.org/private']), item['id']))
+            subscriptions.flush(self.db, 162)
+        self.assertTrue(deliver_one(self.db, api))
+        self.assertEqual(api.call.call_args.kwargs['text'], 'AOF-123 — готово к ревью\n' + url)
+        api.call.reset_mock()
+        with self.db:
+            self.db.execute("UPDATE work_items SET state='completed' WHERE id=?", (item['id'],))
+            subscriptions.flush(self.db, 193)
+            put(self.db, 'jira-report-group', '')
+        self.assertTrue(deliver_one(self.db, api))
+        api.call.assert_not_called()
