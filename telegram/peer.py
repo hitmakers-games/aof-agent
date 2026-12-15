@@ -1,20 +1,19 @@
-"""Bounded replies to an administrator-selected group bot, without a model or tools."""
+"""Bounded replies to an administrator-selected group bot, without granting a user role."""
 import json
 import re
 
 from gateway import access
-from telegram.storage import put, queue_report, setting
+from telegram.storage import put, setting
 
-LIMIT = 2
+LIMIT = 8
 
 
 def config(db):
     return json.loads(setting(db, 'telegram-peer', '{}'))
 
 
-def response(db, chat, mid, policy):
-    from telegram.groups import enabled
-    if (not enabled(chat) or policy.get('chat') != chat
+def source(db, chat, mid, policy):
+    if (policy.get('chat') != chat
             or setting(db, f'group:{chat}:enabled') != '1'
             or not access.allowed(db, policy['admin'], 'admin')):
         return None
@@ -25,25 +24,26 @@ def response(db, chat, mid, policy):
         return None
     value = row[0].strip()
     mentions = {name.lower() for name in re.findall(r'(?<!\w)@([a-zA-Z0-9_]+)', value)}
-    if mentions != {username} or re.search(r'(?:^|\s)/\w', value):
+    if mentions != {username} and (mentions or mid not in policy.get('direct', [])):
         return None
-    if re.search(r'\b(пинг|ping|видишь|слышишь|связь)\b', value, re.I):
-        return 'Тринити, вижу тебя! 🐇 Пинг получил.'
-    if re.search(r'\b(привет|здравствуй|hello|hi)\b', value, re.I):
-        return 'Привет, Тринити! Я на связи 👋'
-    return 'Тринити, сообщение получил. Если нужно что-то сделать, пусть разработчик упомянет меня в ответе.'
+    if re.search(r'(?:^|\s)/\w', value):
+        return None
+    return value
 
 
-def queue(db, chat, mid):
+def queue(db, chat, mid, *, direct=False):
+    from telegram.groups import enabled
     policy = config(db)
-    if policy.get('chat') != chat or policy.get('count', 0) >= LIMIT or mid <= policy.get('last', 0):
+    if (not enabled(chat) or policy.get('chat') != chat or policy.get('count', 0) >= LIMIT
+            or mid <= policy.get('last', 0)):
         return
-    text = response(db, chat, mid, policy)
-    if text:
-        policy.update(count=policy.get('count', 0) + 1, last=mid)
-        put(db, 'telegram-peer', json.dumps(policy))
-        queue_report(db, text, chat, required_role='admin', authorized_by=policy['admin'],
-                     event_key=f'peer:{chat}:{mid}')
+    if direct:
+        policy['direct'] = (policy.get('direct', []) + [mid])[-LIMIT:]
+    if not source(db, chat, mid, policy):
+        return
+    policy.update(count=policy.get('count', 0) + 1, last=mid,
+                  turns=(policy.get('turns', []) + [mid])[-LIMIT:])
+    put(db, 'telegram-peer', json.dumps(policy))
 
 
 def reset(db, chat):
@@ -54,12 +54,14 @@ def reset(db, chat):
 
 
 def reply_target(db, chat, admin, event, text):
-    match = re.fullmatch(r'peer:(-\d+):(\d+):0', event)
+    from telegram.groups import enabled
+    match = re.fullmatch(r'peer:(-\d+):(\d+):(\d+):0', event)
     policy = config(db)
-    if not match or int(match[1]) != chat or policy.get('admin') != admin:
+    if (not match or not enabled(chat) or int(match[1]) != chat
+            or policy.get('admin') != admin or policy.get('peer') != int(match[2])):
         return None
-    mid = int(match[2])
-    if response(db, chat, mid, policy) == text:
+    mid = int(match[3])
+    if mid in policy.get('turns', []) and source(db, chat, mid, policy):
         return mid
 
 

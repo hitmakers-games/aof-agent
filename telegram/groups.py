@@ -32,7 +32,9 @@ def handle(db, update_id, message, *, edited=False):
                                 ('chat', 'from', 'message_id', 'date', 'text', 'caption', 'edit_date')
                                 if key in message})
             if not edited:
-                peer.queue(db, target, message['message_id'])
+                parent = (message.get('reply_to_message') or {}).get('from') or {}
+                direct = str(parent.get('id')) == setting(db, 'bot_id')
+                peer.queue(db, target, message['message_id'], direct=direct)
         return
     if edited or sender.get('is_bot') is not False or not access.allowed(db,actor,'developer'):
         return

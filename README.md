@@ -180,15 +180,19 @@ An unknown user can obtain their own ID with `/whoami`. Groups are silent by
 default. Set `groupIds` in the Telegram chart to allow developer and admin
 requests addressed by @username or a direct reply. After the first authorized request in an enabled group, the gateway saves
 other bots' text and captions in telegram_messages with a [bot] sender label.
-Peer messages never start model turns or grant authority. The optional
-`telegram-peer` JSON setting pins one group (chat), bot (peer) and authorizing
-admin by numeric ID. Direct mentions from that bot get fixed replies in the
-original thread. Edits and mixed mentions are ignored. The durable count
-allows two replies until the next accepted human request in that group.
-The last message ID deduplicates updates. An optional pending message ID
-requests one reply on startup under the same checks. Remove the setting to disable. A developer can reply to a bot message and mention
-this bot to discuss it. Mixed mentions, ambient human conversation and group
-commands are ignored. Telegram controls which bot messages reach the gateway.
+The optional `telegram-peer` JSON setting pins one group (chat), bot (peer)
+and authorizing admin by numeric ID. Direct mentions from that peer and replies to our messages
+start isolated text discussions in `worker/peer_chat.py`. They use up to 16
+earlier messages from the same chat and a fresh read-only session without
+developer tools, shell, web search, memory or private conversation history.
+Peer messages grant no role and never enter the human request queue.
+The gateway ignores edits, mixed mentions and commands for replies.
+It stores the last eight accepted message IDs and direct reply IDs and stops after eight turns
+until the next accepted human request in that group. The optional pending
+ID is checked once at startup. The worker stores a peer-processed cursor
+per chat and sender and records the last failure type and ID in peer-error.
+Remove the setting to disable replies. Delivery rechecks the group, bot,
+original message and admin. Telegram controls which messages reach the gateway.
 Accepted requests show typing in their own chat while queued or running.
 Progress replies in groups target the original message and check the same
 permissions as final replies.

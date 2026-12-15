@@ -2,7 +2,8 @@
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from worker import peer_chat
 
 from gateway import access
 from telegram.delivery import deliver_one
@@ -206,16 +207,26 @@ class AddressedGroupTests(unittest.TestCase):
         for text in ('ping','@DevBot @Other ping','@DevBot /grant 888 admin',
                      '@DevBot пинг','@DevBot привет','@DevBot ещё'):
             self.send(text,actor=888,bot=True)
+        from telegram.peer import LIMIT
+        for n in range(3, LIMIT+1):
+            self.send(f'@DevBot вопрос {n}',actor=888,bot=True)
         self.assertIsNone(access.role(self.db,888))
         self.assertEqual(self.db.execute('SELECT count(*) FROM inbox').fetchone()[0],0)
         api=Mock()
         api.call.return_value={'message_id':500}
+        with patch.object(peer_chat, 'generate', side_effect=['вижу тебя', 'Привет!'] + ['[[SILENT]]']*(LIMIT-2)):
+            for _ in range(LIMIT):
+                self.assertTrue(peer_chat.process_one(self.db))
+            self.assertFalse(peer_chat.process_one(self.db))
         self.assertTrue(deliver_one(self.db,api))
         self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'],106)
         self.assertIn('вижу тебя',api.call.call_args.kwargs['text'])
         self.assertTrue(deliver_one(self.db,api))
         self.assertFalse(deliver_one(self.db,api))
         self.send('@DevBot продолжим')
+        with patch.object(peer_chat,'generate',return_value='Есть вопрос'):
+            self.send('@DevBot какой?',actor=888,bot=True)
+            self.assertTrue(peer_chat.process_one(self.db))
         self.send('@DevBot ping',actor=888,bot=True)
         with self.db:
             put(self.db,'telegram-peer','{}')
@@ -232,7 +243,50 @@ class AddressedGroupTests(unittest.TestCase):
             queue_pending(self.db)
         with self.db:
             queue_pending(self.db)
+        with patch.object(peer_chat,'generate',return_value='Слышу!'):
+            self.assertTrue(peer_chat.process_one(self.db))
+            self.assertFalse(peer_chat.process_one(self.db))
         api=Mock()
         self.assertTrue(deliver_one(self.db,api))
         self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'],101)
         self.assertFalse(deliver_one(self.db,api))
+
+    def test_discussion_uses_only_the_group_and_rechecks_edits(self):
+        with self.db:
+            put(self.db,'group:-100:enabled',1)
+            put(self.db,'telegram-peer','{"admin":123,"chat":-100,"peer":888}')
+            self.db.execute("INSERT INTO telegram_messages VALUES (123,1,123,'Owner',0,'private detail',0)")
+        self.send('предложение из группы',actor=888,bot=True)
+        self.send('@DevBot какие риски?',actor=888,bot=True)
+        with patch.object(peer_chat,'run_codex',return_value={'response':'Есть риск повтора','commands':[]}) as run:
+            self.assertTrue(peer_chat.process_one(self.db))
+        args,prompt = run.call_args.args[:2]
+        self.assertIn('предложение из группы',prompt)
+        self.assertIn('какие риски?',prompt)
+        self.assertNotIn('private detail',prompt)
+        self.assertIn('--ephemeral',args)
+        self.assertIn('features.shell_tool=false',args)
+        self.assertNotIn('mcp_servers.developer',str(args))
+        handle_update(self.db, {'update_id':3,'edited_message':{'message_id':102,'edit_date':5,
+            'chat':{'id':-100,'type':'group'},'from':{'id':888,'is_bot':True},'text':'@DevBot другой вопрос'}})
+        api=Mock()
+        self.assertTrue(deliver_one(self.db,api))
+        api.call.assert_not_called()
+
+    def test_peer_followup_must_address_us_and_stops_on_duplicate(self):
+        with self.db:
+            put(self.db,'group:-100:enabled',1)
+            put(self.db,'telegram-peer','{"admin":123,"chat":-100,"peer":888}')
+        self.send('чужая ветка',actor=888,bot=True,reply={'from':{'id':789}})
+        self.assertFalse(peer_chat.process_one(self.db))
+        reply={'from':{'id':777,'is_bot':True}}
+        api=Mock()
+        api.call.return_value={'message_id':103}
+        with patch.object(peer_chat,'generate',return_value='Есть риск повтора'):
+            self.send('а что с повторами?',actor=888,bot=True,reply=reply)
+            self.assertTrue(peer_chat.process_one(self.db))
+            self.assertTrue(deliver_one(self.db,api))
+            self.uid=3
+            self.send('ещё раз?',actor=888,bot=True,reply=reply)
+            self.assertTrue(peer_chat.process_one(self.db))
+            self.assertFalse(deliver_one(self.db,api))

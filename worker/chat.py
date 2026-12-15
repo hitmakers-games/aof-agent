@@ -269,7 +269,8 @@ class ConversationSupervisor:
         self.workers = {}
         self.failed = threading.Event()
 
-    def run(self):
+    def run(self, handle_peers=False):
+        from worker import peer_chat
         db = None
         request = None
         def claimed(value):
@@ -279,8 +280,11 @@ class ConversationSupervisor:
             db = connect('/transport/telegram.sqlite3')
             while True:
                 request = None
-                if not process_one(db, claimed=claimed):
-                    time.sleep(0.5)
+                if process_one(db, claimed=claimed):
+                    continue
+                if handle_peers and peer_chat.process_one(db):
+                    continue
+                time.sleep(0.5)
         except BaseException as error:
             self.failed.set()
             if db is not None:
@@ -306,7 +310,7 @@ class ConversationSupervisor:
         self.failed.clear()
         for index in range(2):
             if index not in self.workers or index in dead:
-                thread = threading.Thread(target=self.run, daemon=True, name=f'chat-{index}')
+                thread = threading.Thread(target=self.run, args=(index == 0,), daemon=True, name=f'chat-{index}')
                 self.workers[index] = thread
                 thread.start()
         with db:
