@@ -105,6 +105,9 @@ def prompt_for(db, text, actor=None, chat_id=None):
             raise TaskError('Invalid bot instructions file')
     else:
         instructions = INSTRUCTIONS + "\nShared identity and requirements:\n" + json.dumps(shared_context(include_knowledge=role!='viewer'),ensure_ascii=False)
+    if conversation < 0 and role in ('admin','developer'):
+        from worker.capabilities import summary
+        instructions += '\n' + summary()
     payload = {"role":role, "actor":actor, "group_messages":group, "scope":"group" if conversation<0 else "private",
                "history":history, "recall":memory, "user":redact(text)}
     while True:

@@ -28,7 +28,7 @@ when it fits the Telegram upload limit.
 
 ### Requests from another agent
 
-Use the same Jira listener. Bot-to-bot Telegram messages stay disabled.
+Use the same Jira listener. Telegram discussions with peers cannot authorize work.
 The optional `agentDelegates` object in the mounted Jira credentials maps
 dedicated Jira **creator account IDs** to independent grants. An absent or empty
 map disables delegation. Example with fictional IDs
@@ -185,6 +185,9 @@ and authorizing admin by numeric ID. Direct mentions from that peer and replies 
 start isolated text discussions in `worker/peer_chat.py`. They use up to 16
 earlier messages from the same chat and a fresh read-only session without
 developer tools, shell, web search, memory or private conversation history.
+Group and peer conversations share a public description of the development
+workflow from `worker/capabilities.py`. Repository defaults come from
+`coding.config.BASES`. The description grants no tool access.
 Peer messages grant no role and never enter the human request queue.
 The gateway ignores edits, mixed mentions and commands for replies.
 It stores the last eight accepted message IDs and direct reply IDs and stops after eight turns
