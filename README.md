@@ -296,9 +296,10 @@ scope changes marked. No separate search service or database migration is needed
 
 ## Builds and checks
 
-Use `worker/Dockerfile` for this release. It installs the required Codex runtime
-and is the default for self-deployment. The old code-only `worker/app.Dockerfile`
-uses a prior base and cannot upgrade Codex. Telegram, coding and database images have their own
+Use the default `worker/Dockerfile` for runtime upgrades. For code-only changes,
+`worker/app.Dockerfile` reuses the pinned AOF runtime with Codex 0.177.4. Keep
+`coding/askpass.sh` executable in Git so the build needs no RUN layer.
+Telegram, coding and database images have their own
 Dockerfiles. Application images copy whole source directories so adding a module
 cannot silently omit it from another service. `.dockerignore` excludes tests,
 bytecode, local environments and Git metadata. Runtime dependencies still come from
