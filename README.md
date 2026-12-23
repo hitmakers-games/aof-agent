@@ -305,7 +305,7 @@ after restart. See `operations/runner.py` for deployment recovery.
 | `/transport` | Internal coordination/cache files and legacy SQLite path names routed through the database adapter |
 | `/workspace/operations` | Generated operation snapshots/results; see `operations/client.py` |
 | `/run/secrets` | Mounted credentials, managed outside Git; never copy into documentation or source |
-| `/tmp` | Disposable downloads, readiness markers and tool scratch files |
+| `/tmp` | Disposable downloads, readiness markers and tool scratch files. The coding executor uses its own 16 GiB Selectel ephemeral PVC per pod, separate from the Telegram engine and workspace. |
 
 External Codex binaries and bundled system skills belong to the pinned dependency,
 not agent-owned source. Their installation is defined in `worker/Dockerfile`.
@@ -334,6 +334,10 @@ issue discussed by that sender. The last four holds and four other reminders
 are heuristic excerpts in English or Russian. They cannot authorize operations.
 Only queue state enforces a task hold. Missing transcripts and interrupted turns
 fall back to the saved evidence. An interrupted write is never retried automatically.
+After a restart the isolated Jira game worker can requeue local checks once
+with the same checkout and fresh assignment and QA checks. The controller
+records the publication phase before attempting any push. Decisions, pending
+questions, deployments and publication are excluded from automatic recovery.
 Jira retries receive up to four previous results from the same work item, with
 scope changes marked. No separate search service or database migration is needed.
 

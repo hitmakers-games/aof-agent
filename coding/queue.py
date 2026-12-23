@@ -89,9 +89,37 @@ def finish(db, item, state, result, links=(), *, proposal=None):
         add(db,item['id'],'update')
 
 
+LOCAL_GAME = 'Local Jira game checks'
+
+
+def resume_local(db, work_id, run_id, revision, attempt):
+    # Only the isolated game worker sets this phase. Never infer safety from
+    # an empty PR list: a push may have succeeded before we received a reply.
+    with db:
+        item = work.get(db, work_id, lock=True)
+        if (not automatic(item) or item['state'] != 'running' or item['attempt'] != attempt
+                or item['revision'] != revision or item['approved_revision'] != revision
+                or not item['assigned'] or item['held'] or item['cancel_requested']
+                or item['deleted_at'] or json.loads(item['pull_requests'])
+                or any(setting(db, key+work_id) for key in ('decision:', 'request-operation:'))
+                or reports.pending(db, item)):
+            return False
+        if db.execute("SELECT 1 FROM coding_runs WHERE work_id=? AND attempt=? AND phase='interrupted'",
+                      (work_id, attempt-1)).fetchone():
+            return False
+        now = time.time()
+        db.execute("UPDATE coding_runs SET phase='interrupted',result=?,updated_at=? WHERE id=?",
+                   ('Worker restarted during local QA. Workspace preserved.', now, run_id))
+        db.execute("UPDATE work_items SET state='queued',checkpoint=?,updated_at=? WHERE id=?",
+                   ('Retrying local QA after restart', now, work_id))
+        return True
+
+
 def recover(db):
-    rows = db.execute("SELECT work_id,id,revision,attempt FROM coding_runs WHERE phase NOT IN ('ready_for_review','completed','blocked','deploying','failed','cancelled','held','interrupted','awaiting_approval','awaiting_decision','checking_jira')").fetchall()
-    for work_id, run_id, revision, attempt in rows:
+    rows = db.execute("SELECT work_id,id,revision,attempt,phase FROM coding_runs WHERE phase NOT IN ('ready_for_review','completed','blocked','deploying','failed','cancelled','held','interrupted','awaiting_approval','awaiting_decision','checking_jira')").fetchall()
+    for work_id, run_id, revision, attempt, phase in rows:
+        if phase == LOCAL_GAME and resume_local(db, work_id, run_id, revision, attempt):
+            continue
         item = work.get(db, work_id)
         item.update(run_id=run_id, revision=revision, attempt=attempt)
         finish(db, item, 'interrupted', 'Worker restarted. Checkout and any published branch were preserved. Use /retry to explicitly continue; no work was replayed automatically.')

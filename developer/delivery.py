@@ -14,8 +14,9 @@ from telegram.storage import put, setting
 from worker.run import TaskCancelled
 
 # Audited PR-only workflows. Changes here require another trigger review.
-CHECKS = {'aof-back':'b2a8e28bc0004878ca8188d89189dad0edafb3a7',
-          'aof-front':'d5c41e5e642e9c6539c1808aba6d93b61c44410c'}
+CHECKS = {'aof-back':('b2a8e28bc0004878ca8188d89189dad0edafb3a7',),
+          'aof-front':('d5c41e5e642e9c6539c1808aba6d93b61c44410c',
+                       'e89b721f3e68b0635cdb7fa94bc1e0191adbe371')}
 
 
 def enabled():
@@ -127,9 +128,11 @@ def publish(db, item, root, jira, recorded):
             raise ValueError(name+' must be built from the current target revision.')
         if not source['changed']:
             continue
-        expected = '' if name==maintenance.REPO else '100644 blob '+CHECKS[name]+'\t.github/workflows/pr-checks.yml'
-        if any(git.run(['ls-tree','-r',tree,'--','.github/workflows'],path)!=expected
-               for tree in (head, source['tree'])):
+        # Both trees must use the same reviewed workflow, even across release branches.
+        expected = git.run(['ls-tree','-r',head,'--','.github/workflows'],path)
+        allowed = {''} if name==maintenance.REPO else {
+            '100644 blob '+sha+'\t.github/workflows/pr-checks.yml' for sha in CHECKS.get(name, ())}
+        if expected not in allowed or git.run(['ls-tree','-r',source['tree'],'--','.github/workflows'],path)!=expected:
             raise ValueError('Workflow triggers changed in '+name+'. Publication held.')
         key = 'candidate:'+item['run_id']+':'+name
         commit = setting(db,key)

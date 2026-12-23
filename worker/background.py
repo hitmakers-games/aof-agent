@@ -100,7 +100,8 @@ def process(item):
         actor=0 if auto else item['approved_by']
         chat=0 if auto else int(setting(db,'work-chat:'+item['id'],str(item['requester_id'] or actor)))
         root=workspace(actor,chat,item['id'])
-        queue.checkpoint(db,item,'Checking the current issue and affected repositories')
+        queue.checkpoint(db,item,queue.LOCAL_GAME if publish and not route else
+                         'Checking the current issue and affected repositories')
         delivery=setting(db,'work-delivery:'+item['id'],'changes' if json.loads(item['repositories']) else 'answer')
         if item.get('maintenance'):
             maintenance.prepare(db,item,root)
@@ -163,6 +164,7 @@ def process(item):
                     saved = list(dict.fromkeys(json.loads(current['pull_requests'])+links))
                     db.execute('UPDATE work_items SET pull_requests=? WHERE id=?',(json.dumps(saved),item['id']))
             try:
+                queue.checkpoint(db,item,'Publishing verified changes')
                 handoff.publish(db,item,root,Jira(),record)
                 if not links:
                     raise ValueError('No verified PR returned.')

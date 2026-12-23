@@ -43,7 +43,7 @@ class DeliveryTest(unittest.TestCase):
             (p/'code').write_text('before')
             git.run(['add','.'],p)
             git.run(['commit','-qm','Initial'],p)
-            self.checks[repo]=git.run(['rev-parse','HEAD:.github/workflows/pr-checks.yml'],p)
+            self.checks[repo]=(git.run(['rev-parse','HEAD:.github/workflows/pr-checks.yml'],p),)
             artifacts.checkout(self.db,item['id'],repo,p)
         self.code = self.root/'aof-back/code'
         self.code.write_text('after')
@@ -104,6 +104,10 @@ class DeliveryTest(unittest.TestCase):
                                                     'state':'open','base':{'ref':'develop'}}
             def publish():
                 delivery.publish(self.db,self.item,self.root,self.jira,self.links.append)
+            with patch.dict(delivery.CHECKS, {'aof-back': ('0'*40,)}):
+                with self.assertRaisesRegex(ValueError, 'Workflow triggers changed'):
+                    publish()
+            self.assertFalse(pushed)
             self.fields['assignee']['accountId']='other'
             with self.assertRaises(ValueError):
                 publish()

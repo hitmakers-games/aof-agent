@@ -178,6 +178,22 @@ class IntakeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.call('git',{'action':'status','repository':'aof-front'})
 
+    def test_local_recovery_is_bounded_and_stops_before_uncertain_push(self):
+        item = self.start()
+        queue.checkpoint(self.db, item, queue.LOCAL_GAME)
+        queue.recover(self.db)
+        retry = queue.claim(self.db, jira=True)
+        self.assertEqual(retry['id'], item['id'])
+        queue.checkpoint(self.db, retry, queue.LOCAL_GAME)
+        queue.recover(self.db)
+        self.assertEqual(self.item()['state'], 'interrupted')
+        self.poll(issue(), issue(2))
+        second = queue.claim(self.db, jira=True)
+        queue.checkpoint(self.db, second, 'Publishing verified changes')
+        queue.recover(self.db)
+        self.assertEqual(work.get(self.db, 'AOF-2')['state'], 'interrupted')
+        self.assertIsNone(queue.claim(self.db, jira=True))
+
     def test_interrupted_run_is_preserved_instead_of_replayed(self):
         item = self.start()
         self.assertTrue(item)
