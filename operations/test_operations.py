@@ -5,13 +5,30 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from operations import archive, jobs, terraform
 from operations.kube import Kube
 
 
 class OperationsTest(unittest.TestCase):
+    def test_deploy_waits_for_long_running_work_before_scaling_down(self):
+        from operations import runner
+        request = {'id': 'aof-op-123456789abc', 'action': 'deploy'}
+        job = jobs.controller(request, 'stable-image', 'source')
+        self.assertNotIn('activeDeadlineSeconds', job['spec'])
+        db, kube = MagicMock(), MagicMock()
+        db.execute.return_value.fetchone.side_effect = [(1,), (1,), (0,)]
+        def still_busy(seconds):
+            kube.scale.assert_not_called()
+        with patch.object(runner, 'setting', return_value=''), patch.object(runner, 'put'), \
+             patch.object(runner, 'save'), patch.object(runner.time, 'sleep', side_effect=still_busy), \
+             patch.object(runner.time, 'monotonic', side_effect=[0, 6000, 6003]):
+            runner.pause(db, kube, request)
+        self.assertEqual(db.execute.return_value.fetchone.call_count, 3)
+        for worker in runner.WORKERS:
+            kube.scale.assert_any_call(worker, 0)
+
     def test_readiness_must_remain_stable_after_a_brief_failure(self):
         now=[0]
         ready={'metadata':{'generation':1},'spec':{'replicas':1},

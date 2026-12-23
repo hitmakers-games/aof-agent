@@ -258,7 +258,9 @@ run through the conversation worker and Codex adapter; trusted tools enforce the
 sender's role outside the shell sandbox. Explicit background work uses the shared
 queue. The older coding controller/executor remains supported; it is not a second
 source tree. Detached operations build committed snapshots and report their result
-after restart. See `operations/runner.py` for deployment recovery.
+after restart. Self-deployment blocks new queue claims and waits for active
+or cancelling work without a deadline. Build, preflight, Terraform and rollout
+retain their own timeouts. See `operations/runner.py` for deployment recovery.
 
 ## Instructions and configuration
 

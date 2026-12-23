@@ -19,6 +19,10 @@ def base(name, controller=True):
 
 def controller(request, image, source):
     job = base(request['id'])
+    # Waiting for the current coding task can outlast the entire job budget.
+    # Build, preflight, Terraform and rollout have independent timeouts.
+    if request.get('action') == 'deploy':
+        del job['spec']['activeDeadlineSeconds']
     pod = job['spec']['template']['spec']
     pod['serviceAccountName'] = 'aof-agent-telegram-developer'
     pod['affinity'] = {'podAffinity': {'requiredDuringSchedulingIgnoredDuringExecution': [{

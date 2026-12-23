@@ -37,9 +37,9 @@ def pause(db, kube, request):
             raise ValueError('Another infrastructure operation owns the deployment lock.')
         put(db,'self_deploy',request['id'])
     save(db,request,'waiting-for-active-work')
-    deadline = time.monotonic()+1800
+    deadline = None if request["action"] == "deploy" else time.monotonic()+1800
     while db.execute("SELECT count(*) FROM work_items WHERE state IN ('running','cancelling')").fetchone()[0]:
-        if time.monotonic()>deadline:
+        if deadline is not None and time.monotonic()>deadline:
             raise ValueError('Existing coding work did not finish; it was not interrupted.')
         time.sleep(3)
     replicas = {name:kube.get('deployments',name)['spec'].get('replicas',1) for name in WORKERS}
