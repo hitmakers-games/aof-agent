@@ -119,7 +119,7 @@ tradeoff in a private Telegram message. Use `/status AOF-123` there to refresh
 expired buttons. Declining stops this scope. Change the Jira scope to reassess.
 Approval queues the same workspace under Jira permissions for the next attempt.
 The worker checks the assignment, scope, target and Jira evidence again and
-requires fresh game verification. The owner receives verified PR links privately according to the assignment filter below.
+requires fresh game verification. Private PR links follow the assignment filter below.
 These actions never merge, deploy or approve changes to a shared database.
 
 ## Kubernetes game builds
@@ -208,15 +208,18 @@ The owner can opt one approved group into Jira status changes. The persistent
 `jira-report-group` setting holds actor, chat, next poll time and previous
 assignment states by ID and attempt. Seed it with the current states to skip
 old reports. Clear it to unsubscribe. Delivery rechecks the owner, group,
-assignment and status. Only issue keys, known statuses and review PR links
-are shared. Private reports and recordings stay private.
-Set `jira-owner-account:<owner Telegram ID>` to the owner's Jira account ID to
-limit automatic private progress and results to tasks they assigned. Each
-attempt checks the last assignee change, falling back to the creator only
-when the complete history has no assignment changes. A failed lookup keeps
-only the group status. `jira-private:<work ID>` records the matching owner and
-attempt. Clear the account setting to restore all private reports. Critical
-owner decisions remain private and the group subscription is independent.
+assignment and status. Group updates include issue keys, short filtered Jira summaries, statuses,
+review PR links and a short next step. Raw results are never forwarded. Private reports and recordings stay private.
+An administrator can bind verified Jira account IDs to Telegram users via
+`jira-assigner:<Telegram ID>`. The existing `jira-owner-account:<owner Telegram ID>`
+binding also participates. With bindings configured, automatic private reports
+require a unique match to the latest assignment author, active developer access
+and a prior private conversation. The configured owner has an established
+private channel. Without bindings the original owner-only delivery applies.
+`jira-assignment:<work ID>` stores the attempt and Jira assignment author.
+Use the creator only when complete Jira history shows no assignment changes.
+Missing history or ambiguous matches leave group delivery intact. For blockers
+the group gets a request for help. Critical approvals stay on private owner buttons.
 Access commands, help, and status run directly in the Telegram gateway.
 The shared Helm chart is in `aof-infra/k8s/agent-telegram`; the AOF release uses
 `aof-values.yaml`. Another bot uses a distinct release, token, admin ID, and

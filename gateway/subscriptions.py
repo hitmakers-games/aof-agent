@@ -4,6 +4,7 @@ import re
 import time
 
 from gateway import access, work
+from gateway.redaction import redact
 from telegram.storage import put, queue_report, setting
 
 
@@ -61,11 +62,49 @@ GROUP_STATES = {
 }
 
 
-def group_text(item):
+def group_title(title):
+    title = re.sub(r'\{\{.*?\}\}|\[~[^\]]+\]', '', title, flags=re.S)
+    title = ' '.join(redact(title).split())
+    if re.search(r'(?i)https?://|@|\[redacted|\d{6,}|player\s*\d|\{\{|private key', title):
+        return ''
+    return title if len(title)<=110 else title[:110].rsplit(' ',1)[0]+'…'
+
+
+def group_text(item, db=None):
     if (not item or item['source'] != 'jira' or not item['assigned'] or item.get('deleted_at')
             or item['state'] not in GROUP_STATES or not re.fullmatch(r'AOF-[0-9]+', item['issue_key'])):
         return None
     lines = [item['issue_key'] + ' — ' + GROUP_STATES[item['state']]]
+    if db is not None and item.get('external_id') and item['visibility']=='shared':
+        title = group_title(item['title'])
+        if title:
+            lines.insert(0, item['issue_key']+' · '+title)
+            lines[1] = {
+                'queued':'В очереди. Возьму по порядку.',
+                'running':'В работе. Проверяю задачу.',
+                'ready_for_review':'Готово к ревью. Нужна проверка изменений.',
+                'blocked':'Работа остановлена.',
+                'failed':'Ошибка при выполнении. Задача осталась незавершённой.',
+                'awaiting_decision':'Жду решения по предложенному варианту.',
+            }.get(item['state'], GROUP_STATES[item['state']].capitalize()+'.')
+    if db is not None and item['state'] in {'blocked','awaiting_decision'}:
+        from gateway import reports
+        actor = reports.recipient(db, item)
+        username = setting(db, f'telegram:chat:{actor}:title', '') if actor else ''
+        chat = json.loads(setting(db, 'jira-report-group') or '{}').get('chat')
+        member = actor and chat and db.execute(
+            'SELECT 1 FROM telegram_messages WHERE chat_id=? AND sender_id=? AND sender_name=? LIMIT 1',
+            (chat, actor, username)).fetchone()
+        ping = '@'+username if member and re.fullmatch('[a-zA-Z0-9_]{5,32}',username) else 'Коллеги'
+        result = item.get('result') or ''
+        if item['state']=='awaiting_decision':
+            lines.append('Решение подтверждается в личке с владельцем.')
+        elif re.search(r'(?i)no space left|нехватк. места|закончилось место', result):
+            lines.append('Не хватило места на диске. Нужна проверка хранилища.')
+        elif re.search(r'(?i)доступ.{0,50}(?:прод|рабочей базе)|оператор с доступом',result):
+            lines.append(ping+', нужен оператор с доступом к продакшену. Кто возьмёт?')
+        else:
+            lines.append(ping+', нужна помощь. Посмотрите задачу в Jira, пожалуйста.')
     if item['state'] == 'ready_for_review':
         lines.extend(url for url in json.loads(item['pull_requests'])
                      if re.fullmatch(r'https://github\.com/hitmakers-games/[a-z0-9-]+/pull/[0-9]+', url))
@@ -87,7 +126,7 @@ def flush_group(db, now):
         current[uid] = [state, attempt]
         if previous.get(uid) == current[uid]:
             continue
-        text = group_text(work.get(db, uid))
+        text = group_text(work.get(db, uid), db)
         if text:
             event = f'jira-group:{uid}:{attempt}:{state}:{time.time_ns()}'
             queue_report(db, text, chat, required_role='admin', authorized_by=actor, event_key=event)
@@ -108,4 +147,4 @@ def group_current(db, chat, actor, event, text):
     _, uid, attempt, state, _, _ = parts
     item = work.get(db, uid)
     return bool(item and item['state'] == state and str(item['attempt']) == attempt
-                and group_text(item) == text)
+                and group_text(item, db) == text)

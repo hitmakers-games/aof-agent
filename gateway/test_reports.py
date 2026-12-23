@@ -40,6 +40,36 @@ class ReportsTest(unittest.TestCase):
         self.assertEqual(self.send(), [])
         self.assertEqual(subscriptions.group_text(work.get(self.db,'AOF-123')), 'AOF-123 — ошибка при выполнении')
 
+    def test_verified_assigner_needs_a_private_chat_and_current_access(self):
+        from gateway import subscriptions
+        jira = Mock(config={'accountId':'bot'})
+        jira.request.return_value = {'startAt':0,'isLast':True,'values':[
+            {'author':{'accountId':'account:42'},'items':[{'fieldId':'assignee','to':'bot'}]}]}
+        with self.db:
+            access.grant(self.db,10,20,'developer')
+            put(self.db,'jira-owner-account:10','me')
+            put(self.db,'jira-assigner:20','account:42')
+        reports.route(self.db,jira,self.issue,self.item)
+        self.assertIsNone(reports.recipient(self.db,self.item))
+        with self.db:
+            self.db.execute("INSERT INTO telegram_messages VALUES (20,1,20,'member',0,'hello',0)")
+            put(self.db,'telegram:chat:20:title','member')
+            put(self.db,'jira-report-group','{"chat":-111}')
+            self.db.execute("INSERT INTO telegram_messages VALUES (-111,2,20,'member',0,'hello',0)")
+            reports.progress(self.db,work.get(self.db,'AOF-123'),'Progress')
+        self.assertEqual(len(self.send()),1)
+        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],20)
+        queue.finish(self.db,self.item,'blocked','internal detail')
+        public = subscriptions.group_text(work.get(self.db,'AOF-123'),self.db)
+        self.assertIn('AOF-123 · Demo',public)
+        self.assertIn('@member',public)
+        self.assertEqual(subscriptions.group_title('Проблема {{player123456||Тест}}'), 'Проблема')
+        self.assertFalse(subscriptions.group_title('token=secret'))
+        self.assertNotIn('internal detail',public)
+        with self.db:
+            put(self.db,'jira-assigner:20','different')
+        self.assertEqual(len(self.send()),1)
+
     def test_owner_assignment_and_unavailable_history(self):
         jira = Mock(config={'accountId':'bot'})
         self.issue['fields']['creator'] = {'accountId':'other'}

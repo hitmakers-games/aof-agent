@@ -1,6 +1,6 @@
 """Private Jira updates. One optional progress note and one outcome per attempt."""
 import re
-from gateway import jira_intake, work
+from gateway import access, jira_intake, work
 from gateway.redaction import redact
 from telegram.storage import put, queue_report, setting
 
@@ -29,32 +29,47 @@ def assigned_by(jira, issue):
 
 
 def route(db, jira, issue, item):
-    owner = setting(db, 'owner')
-    account = setting(db, f'jira-owner-account:{owner}')
-    if not account:
-        return
     try:
-        private = assigned_by(jira, issue) == account
+        account = assigned_by(jira, issue) or ''
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        # A failed history lookup must not stop work or send a private report.
-        private = False
+        account = ''
     with db:
-        put(db, 'jira-private:'+item['id'], f"{owner}:{item['attempt']}" if private else '')
+        put(db, 'jira-assignment:'+item['id'], f"{item['attempt']}:{account}")
 
 
-def private_allowed(db, item, owner):
-    return (not setting(db, f'jira-owner-account:{owner}') or
-            setting(db, 'jira-private:'+item['id']) == f"{owner}:{item['attempt']}")
+def recipient(db, item):
+    """Match only verified IDs. A name or Jira field never grants Telegram access."""
+    owner = setting(db, 'owner')
+    links = {int(key.split(':')[1]):value for key,value in
+             db.execute("SELECT key,value FROM settings WHERE key LIKE 'jira-assigner:%'")
+             if key.split(':',1)[1].isdecimal() and value}
+    legacy = setting(db, f'jira-owner-account:{owner}')
+    if legacy:
+        links[int(owner)] = legacy
+    if not links:
+        return int(owner) if owner else None
+    route = setting(db, 'jira-assignment:'+item['id'])
+    matches = [uid for uid,account in links.items() if route == f"{item['attempt']}:{account}"]
+    if len(matches) != 1:
+        return None
+    actor = matches[0]
+    if not access.allowed(db, actor, 'developer') or not work.visible(db, actor, item):
+        return None
+    if str(actor)==owner or db.execute(
+            'SELECT 1 FROM telegram_messages WHERE chat_id=? AND sender_id=? LIMIT 1',
+            (actor,actor)).fetchone():
+        return actor
 
 
 def note(db, item, kind, text):
-    owner = setting(db, 'owner')
-    if not owner or not jira_intake.automatic(item) or not item['assigned'] or item.get('deleted_at'):
+    if not jira_intake.automatic(item) or not item['assigned'] or item.get('deleted_at'):
         return
-    if not private_allowed(db, item, owner):
+    actor = recipient(db, item)
+    if not actor:
         return
     key = f"assignment:{item['id']}:{item['attempt']}:{kind}"
-    queue_report(db, item['issue_key']+' · '+text, int(owner), required_role='admin', event_key=key)
+    role = 'admin' if str(actor)==setting(db,'owner') else 'developer'
+    queue_report(db, item['issue_key']+' · '+text, actor, required_role=role, event_key=key)
 
 
 def excerpt(value, limit):
@@ -98,8 +113,8 @@ def outcome(db, item, urls=()):
 def current(db, event, actor):
     _,uid,attempt,kind,_ = event.split(':')
     item = work.get(db,uid)
-    return (str(actor)==setting(db,'owner') and item and item['assigned'] and not item['deleted_at']
-            and private_allowed(db, item, actor) and item['attempt']==int(attempt) and jira_intake.automatic(item)
+    return (item and item['assigned'] and not item['deleted_at']
+            and recipient(db, item)==actor and item['attempt']==int(attempt) and jira_intake.automatic(item)
             and item['revision']==item['approved_revision']
             and (item['state']=='running' if kind=='progress' else item['state'] in work.TERMINAL))
 

@@ -48,6 +48,12 @@
 - Task titles and references describe the requested change; do not use random word names.
   A completed code task requires actual changes. Publishing requires a verified pushed
   commit. Deployment is complete only after the detached deployment succeeds.
+- For assigned Jira work, direct ordinary questions to the person who assigned
+  the issue. Use private chat only with a verified Jira-to-Telegram match and
+  an existing conversation. Keep status updates in the subscribed development
+  group regardless of assigner. Ask the team there if no contact is confirmed.
+  Never post private details or duplicate automatic reports. Critical decisions
+  still require the controller's private owner button.
 - Reports are opt-in. Subscribe only when asked, to the requested task/topic and interval.
   Otherwise keep results in the queue. Never send unsolicited periodic progress reports.
 - Admins can change the agent, its settings, models, memory rules, infrastructure and access.
