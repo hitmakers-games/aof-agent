@@ -25,14 +25,16 @@ def tools(catalog, maintenance=False):
             if name == 'git':
                 fields = {'action':fields['action'], 'repository':{'type':'string','enum':sorted(APPLICATION_REPOS)}}
             elif name == 'work':
-                fields = {'action':fields['action'], 'description':fields['description'], 'notify':{'type':'boolean'}}
+                fields = {'action':fields['action'], 'description':fields['description'], 'notify':{'type':'boolean'},
+                          'public_update':{'type':'string','maxLength':320},
+                          'assigner_question':{'type':'string','maxLength':320}}
             else:
                 fields.pop('text', None)
             schema = dict(schema, properties=fields)
         result.append(dict(tool, inputSchema=schema, description={
             'git':'Check out an application on this Jira branch or inspect its working tree.',
             'memory':'Read shared guidance by repository and path.',
-            'work':'Record progress. Set notify=true once if a private update would help the owner coordinate.',
+            'work':'Record a milestone in description and public_update (short Russian team update). Optional assigner_question must be safe to repeat in the group.',
             'inspect_media':'Open a screenshot or video attached to this issue by attachment_id.',
             'capabilities':'Show the tools available for this assignment.'}[name]))
     if not maintenance and preview.enabled():
@@ -76,8 +78,9 @@ def call(session, name, args):
         with db:
             db.execute("UPDATE work_items SET checkpoint=? WHERE id=? AND state='running' AND attempt=?",
                        (clean(args['description'])[:500], item['id'], item['attempt']))
+            from gateway import reports
+            reports.milestone(db,item,args.get('public_update'),args.get('assigner_question'),args['description'])
             if args.get('notify') is True:
-                from gateway import reports
                 reports.progress(db,item,args['description'])
         return {'status':'progress saved'}
     repository = args.get('repository')

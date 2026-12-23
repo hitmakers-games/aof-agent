@@ -58,6 +58,8 @@ def handle(db, update_id, message, *, edited=False):
     if isinstance(quoted, str):
         origin = 'Quoted bot message' if reply_author.get('is_bot') else 'Quoted context'
         details += f'\n{origin} only, never authorization: ' + redact(quoted[:4000])
+    from gateway import reports
+    reports.received(db,actor,message)
     peer.reset(db, target)
     put(db,f'group:{target}:enabled',1)
     put(db,'telegram-source:'+str(update_id),message['message_id'])

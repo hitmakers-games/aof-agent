@@ -1,4 +1,5 @@
 """Opt-in task reports stored in existing settings; one digest per destination."""
+import hashlib
 import json
 import re
 import time
@@ -70,7 +71,17 @@ def group_title(title):
     return title if len(title)<=110 else title[:110].rsplit(' ',1)[0]+'…'
 
 
-def group_text(item, db=None):
+def public_text(value):
+    if not isinstance(value,str):
+        return ''
+    text = ' '.join(value.split())
+    if (len(text)>320 or redact(text)!=text or
+            re.search(r'(?i)https?://|@|\d{6,}|player\s*\d|\{\{|[\x00-\x1f]|private key|password|token=|[а-яa-z0-9_-]{45,}',text)):
+        return ''
+    return text
+
+
+def group_text(item, db=None, now=None):
     if (not item or item['source'] != 'jira' or not item['assigned'] or item.get('deleted_at')
             or item['state'] not in GROUP_STATES or not re.fullmatch(r'AOF-[0-9]+', item['issue_key'])):
         return None
@@ -87,7 +98,16 @@ def group_text(item, db=None):
                 'failed':'Ошибка при выполнении. Задача осталась незавершённой.',
                 'awaiting_decision':'Жду решения по предложенному варианту.',
             }.get(item['state'], GROUP_STATES[item['state']].capitalize()+'.')
-    if db is not None and item['state'] in {'blocked','awaiting_decision'}:
+    question = ''
+    if db is not None and item['state'] in {'running','blocked','failed','ready_for_review','completed'}:
+        from gateway import reports
+        progress = json.loads(setting(db,'jira-progress:'+item['id'],'[]'))
+        if progress and progress[0]==item['attempt'] and public_text(progress[1]):
+            if item['state']=='running' and len(lines)>1:
+                lines.pop()
+            lines.append(progress[1])
+        question = reports.unanswered(db,item,time.time() if now is None else now)
+    if db is not None and (question or item['state'] in {'blocked','awaiting_decision'}):
         from gateway import reports
         actor = reports.recipient(db, item)
         username = setting(db, f'telegram:chat:{actor}:title', '') if actor else ''
@@ -97,7 +117,11 @@ def group_text(item, db=None):
             (chat, actor, username)).fetchone()
         ping = '@'+username if member and re.fullmatch('[a-zA-Z0-9_]{5,32}',username) else 'Коллеги'
         result = item.get('result') or ''
-        if item['state']=='awaiting_decision':
+        if question:
+            lines.append(ping+', '+question)
+        elif item['state']=='blocked' and reports.pending(db,item):
+            pass
+        elif item['state']=='awaiting_decision':
             lines.append('Решение подтверждается в личке с владельцем.')
         elif re.search(r'(?i)no space left|нехватк. места|закончилось место', result):
             lines.append('Не хватило места на диске. Нужна проверка хранилища.')
@@ -124,9 +148,14 @@ def flush_group(db, now):
     rows = db.execute("SELECT id,state,attempt FROM work_items WHERE source='jira' AND assigned=1").fetchall()
     for uid, state, attempt in rows:
         current[uid] = [state, attempt]
+        item = work.get(db, uid)
+        text = group_text(item, db, now)
+        if state in ('running','blocked') and text:
+            current[uid].append(hashlib.sha256(text.encode()).hexdigest())
+            if previous.get(uid)==[state,attempt] and not setting(db,'jira-progress:'+uid) and not setting(db,'jira-question:'+uid):
+                continue
         if previous.get(uid) == current[uid]:
             continue
-        text = group_text(work.get(db, uid), db)
         if text:
             event = f'jira-group:{uid}:{attempt}:{state}:{time.time_ns()}'
             queue_report(db, text, chat, required_role='admin', authorized_by=actor, event_key=event)

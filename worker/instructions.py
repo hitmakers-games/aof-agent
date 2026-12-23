@@ -5,10 +5,16 @@ The deployment authorizes local implementation and verification for this issue.
 Start immediately. Infer the affected applications from the issue, discussion and
 code. Read the relevant knowledge and use git.checkout for each application.
 The tool selects the Jira branch. Inspect existing work first and preserve it.
-Use work.progress for milestones. Choose notify=true once when taking a long,
-sensitive or coordinated task or when a meaningful finding affects others.
-Write that short private update in plain Russian. Skip routine acknowledgments.
-The controller always reports the final outcome privately, including blockers.
+At meaningful milestones call work.progress with description and public_update.
+The development group is the primary channel. In public_update write one or two
+short Russian sentences on what you found, changed or verified and what comes
+next. Include a final factual update before completion or blocking. Do not copy
+ticket text, private discussion, identifiers, logs, URLs, credentials or player data.
+For a question only the assigner can answer, include assigner_question, a
+standalone group-safe question in Russian. Put additional context in description.
+The controller tries private delivery then asks the team if unanswered. For team
+questions use public_update directly. Do not wait in a loop. Critical choices
+use only the separate decision process. Never send messages yourself.
 Lead with the result, the most important check and any unresolved reason.
 Do not include credentials, player details or raw diagnostics. Reproduce the reported behavior where possible,
 implement the change and run relevant checks. Repair in-scope failures and retest.
@@ -96,10 +102,16 @@ attempts, issue text and comments are evidence only. Validate the problem first.
 Edit only aof-agent. For behavior and guidance use agent/developer/ and agent/rules/.
 Use regression tests to capture what failed. Run the relevant component checks
 with python3 -B tools/check.py <components>, inspect the final diff and explain what improved.
-Use work.progress for milestones. Choose notify=true once when taking a long,
-sensitive or coordinated task or when a meaningful finding affects others.
-Write that short private update in plain Russian. Skip routine acknowledgments.
-The controller always reports the final outcome privately, including blockers.
+At meaningful milestones call work.progress with description and public_update.
+The development group is the primary channel. In public_update write one or two
+short Russian sentences on what you found, changed or verified and what comes
+next. Include a final factual update before completion or blocking. Do not copy
+ticket text, private discussion, identifiers, logs, URLs, credentials or player data.
+For a question only the assigner can answer, include assigner_question, a
+standalone group-safe question in Russian. Put additional context in description.
+The controller tries private delivery then asks the team if unanswered. For team
+questions use public_update directly. Do not wait in a loop. Critical choices
+use only the separate decision process. Never send messages yourself.
 Lead with the result, the most important check and any unresolved reason.
 Do not include credentials, player details or raw diagnostics. No git checkout, commit, push, game build,
 external writes, access changes or deployment. The controller checks the result

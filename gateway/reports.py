@@ -1,5 +1,7 @@
-"""Private Jira updates. One optional progress note and one outcome per attempt."""
+"""Route assignment updates and correlate direct questions without copying replies."""
+import json
 import re
+import time
 from gateway import access, jira_intake, work
 from gateway.redaction import redact
 from telegram.storage import put, queue_report, setting
@@ -47,7 +49,7 @@ def recipient(db, item):
     if legacy:
         links[int(owner)] = legacy
     if not links:
-        return int(owner) if owner else None
+        return int(owner) if owner and not setting(db,'jira-report-group') else None
     route = setting(db, 'jira-assignment:'+item['id'])
     matches = [uid for uid,account in links.items() if route == f"{item['attempt']}:{account}"]
     if len(matches) != 1:
@@ -63,6 +65,8 @@ def recipient(db, item):
 
 def note(db, item, kind, text):
     if not jira_intake.automatic(item) or not item['assigned'] or item.get('deleted_at'):
+        return
+    if setting(db, 'jira-report-group') and not kind.startswith('ask-'):
         return
     actor = recipient(db, item)
     if not actor:
@@ -113,16 +117,21 @@ def outcome(db, item, urls=()):
 def current(db, event, actor):
     _,uid,attempt,kind,_ = event.split(':')
     item = work.get(db,uid)
-    return (item and item['assigned'] and not item['deleted_at']
-            and recipient(db, item)==actor and item['attempt']==int(attempt) and jira_intake.automatic(item)
-            and item['revision']==item['approved_revision']
-            and (item['state']=='running' if kind=='progress' else item['state'] in work.TERMINAL))
+    if not (item and item['assigned'] and not item['deleted_at'] and jira_intake.automatic(item)
+            and item['attempt']==int(attempt) and item['revision']==item['approved_revision']
+            and recipient(db,item)==actor):
+        return False
+    if kind.startswith('ask-'):
+        data = pending(db,item)
+        return data.get('kind')==kind and not data.get('answered') and time.time()<data['due']
+    if setting(db,'jira-report-group'):
+        return False
+    return item['state']=='running' if kind=='progress' else item['state'] in work.TERMINAL
 
 
 def recording(db, event):
     """Only attach a recording that belongs to this verified PR attempt."""
     from pathlib import Path
-    import json
     from telegram.media import LIMIT
     if not event or not event.startswith('assignment:') or ':result:' not in event:
         return
@@ -140,3 +149,75 @@ def recording(db, event):
             return path
     except OSError:
         return
+
+def pending(db, item):
+    if not item or item['state'] not in ('running','blocked') or not item['assigned'] or item['held'] or item['cancel_requested']:
+        return {}
+    data = json.loads(setting(db,'jira-question:'+item['id'],'{}'))
+    return data if data.get('attempt')==item['attempt'] and data.get('revision')==item['revision'] else {}
+
+
+def milestone(db, item, public, question, details):
+    from gateway.subscriptions import public_text
+    if not setting(db,'jira-report-group'):
+        return
+    if public:
+        put(db,'jira-progress:'+item['id'],json.dumps([item['attempt'],public_text(public)]))
+    question = public_text(question)
+    if not question:
+        return
+    previous = pending(db,item)
+    if previous.get('question')==question:
+        return
+    actor = recipient(db,item)
+    kind = 'ask-'+str(time.time_ns())
+    data = dict(attempt=item['attempt'],revision=item['revision'],kind=kind,
+                question=question,actor=actor,due=time.time()+900)
+    put(db,'jira-question:'+item['id'],json.dumps(data))
+    if actor:
+        note(db,item,kind,excerpt(details,480)+'\n'+data['question'])
+
+
+def unanswered(db, item, now):
+    data = pending(db,item)
+    if not data or data.get('answered'):
+        return ''
+    actor = data['actor']
+    if actor and actor==recipient(db,item):
+        key = f"assignment:{item['id']}:{item['attempt']}:{data['kind']}:0"
+        row = db.execute('SELECT delivered,delivered_message_id FROM outbox WHERE event_key=?',(key,)).fetchone()
+        if row and (not row[0] or row[1]) and now < data['due']:
+            return ''
+    return data['question']
+
+
+def received(db, actor, message):
+    """Reply correlation only. Never copy a reply or authorize an action here."""
+    if not access.allowed(db,actor,'developer'):
+        return
+    reply = (message.get('reply_to_message') or {}).get('message_id')
+    chat = message['chat']['id']
+    text = message.get('text') or message.get('caption') or ''
+    if not text.strip() or text.startswith('/'):
+        return
+    keys = set(re.findall(r'(?i)\bAOF-[0-9]+\b',text)) if chat>0 else set()
+    if type(reply) is int:
+        row = db.execute('SELECT event_key FROM outbox WHERE chat_id=? AND delivered_message_id=?',
+                         (chat,reply)).fetchone()
+        if row and (row[0] or '').startswith(('assignment:','jira-group:')):
+            parts = row[0].split(':')
+            data = pending(db,work.get(db,parts[1]))
+            if (data and str(data['attempt'])==parts[2] and
+                    (parts[3]==data['kind'] if chat>0 else int(parts[4])>=int(data['kind'][4:]))):
+                keys.add(parts[1])
+    for key in list(keys)[:8]:
+        item = work.get(db,key.upper() if key.lower().startswith('aof-') else key)
+        data = pending(db,item)
+        if not data or data.get('answered'):
+            continue
+        if chat>0 and actor!=data['actor']:
+            continue
+        if chat<0 and chat!=json.loads(setting(db,'jira-report-group') or '{}').get('chat'):
+            continue
+        data['answered']=True
+        put(db,'jira-question:'+item['id'],json.dumps(data))

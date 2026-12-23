@@ -88,6 +88,8 @@ def handle_update(db, update, now=None):
             record(db,message)
             if 'edited_message' in update:
                 return None
+            from gateway import reports
+            reports.received(db,actor,message)
             if isinstance(message,dict) and type(message.get('message_id')) is int:
                 put(db,'telegram-source:'+str(update_id),message['message_id'])
             text=(message.get('text') or message.get('caption','')) if isinstance(message,dict) else ''

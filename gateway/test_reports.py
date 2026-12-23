@@ -56,19 +56,61 @@ class ReportsTest(unittest.TestCase):
             put(self.db,'telegram:chat:20:title','member')
             put(self.db,'jira-report-group','{"chat":-111}')
             self.db.execute("INSERT INTO telegram_messages VALUES (-111,2,20,'member',0,'hello',0)")
-            reports.progress(self.db,work.get(self.db,'AOF-123'),'Progress')
+            reports.milestone(self.db,self.item,'Проверил рейтинг.','Скрыть из поиска?','internal detail')
         self.assertEqual(len(self.send()),1)
         self.assertEqual(self.api.call.call_args.kwargs['chat_id'],20)
         queue.finish(self.db,self.item,'blocked','internal detail')
         public = subscriptions.group_text(work.get(self.db,'AOF-123'),self.db)
         self.assertIn('AOF-123 · Demo',public)
+        self.assertNotIn('Скрыть из поиска?',public)
+        public = subscriptions.group_text(work.get(self.db,'AOF-123'),self.db,now=10**11)
         self.assertIn('@member',public)
+        self.assertIn('Скрыть из поиска?',public)
         self.assertEqual(subscriptions.group_title('Проблема {{player123456||Тест}}'), 'Проблема')
         self.assertFalse(subscriptions.group_title('token=secret'))
         self.assertNotIn('internal detail',public)
         with self.db:
             put(self.db,'jira-assigner:20','different')
         self.assertEqual(len(self.send()),1)
+
+    @patch.dict('os.environ',TELEGRAM_GROUP_IDS='-111')
+    def test_public_progress_and_answered_question(self):
+        from gateway import subscriptions
+        import time
+        with self.db:
+            put(self.db,'jira-report-group','{"chat":-111,"actor":10,"next":0,"previous":{}}')
+            put(self.db,'jira-owner-account:10','account')
+            put(self.db,'jira-assignment:'+self.item['id'],'1:account')
+            reports.milestone(self.db,self.item,'Нашёл причину.','Какой сервер?', 'private note')
+            subscriptions.flush_group(self.db,time.time())
+        self.assertEqual(len(self.send()),2)
+        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],-111)
+        self.assertIn('Нашёл причину.',self.send()[-1])
+        self.assertNotIn('private note',self.send()[-1])
+        with self.db:
+            reports.received(self.db,10,{'chat':{'id':10},'reply_to_message':{'message_id':17},'text':'EN'})
+            subscriptions.flush_group(self.db,time.time()+1000)
+        self.assertEqual(len(self.send()),2)
+        with self.db:
+            reports.milestone(self.db,self.item,'Проверил исправление.',None,'private')
+            subscriptions.flush_group(self.db,time.time()+1100)
+        self.assertIn('Проверил исправление.',self.send()[-1])
+        queue.finish(self.db,self.item,'completed','Private result')
+        self.assertEqual(len(self.send()),3)
+
+    def test_private_failure_falls_back_without_private_context(self):
+        from gateway import subscriptions
+        from telegram.api import TelegramError
+        with self.db:
+            put(self.db,'jira-report-group','{"chat":-111,"actor":10,"next":0,"previous":{}}')
+            put(self.db,'jira-owner-account:10','account')
+            put(self.db,'jira-assignment:'+self.item['id'],'1:account')
+            reports.milestone(self.db,self.item,'Нашёл причину.','Какой сервер?', 'private note')
+        self.api.call.side_effect=TelegramError(403)
+        self.send()
+        text=subscriptions.group_text(work.get(self.db,'AOF-123'),self.db)
+        self.assertIn('Какой сервер?',text)
+        self.assertNotIn('private note',text)
 
     def test_owner_assignment_and_unavailable_history(self):
         jira = Mock(config={'accountId':'bot'})

@@ -210,6 +210,14 @@ assignment states by ID and attempt. Seed it with the current states to skip
 old reports. Clear it to unsubscribe. Delivery rechecks the owner, group,
 assignment and status. Group updates include issue keys, short filtered Jira summaries, statuses,
 review PR links and a short next step. Raw results are never forwarded. Private reports and recordings stay private.
+With a group subscription, the group is the default channel for milestones
+and outcomes. Explicit private subscriptions remain independent. The latest
+filtered public_update is saved under `jira-progress:<work ID>`. A separate
+`jira-question:<work ID>` stores a public-safe assigner question, recipient,
+attempt, revision, deadline and answer flag. A missing contact or rejected
+delivery sends the question to the group on the next poll. Otherwise it appears
+after 15 minutes without a direct reply or private response naming the issue.
+Replies never constitute approvals. Private descriptions are not forwarded.
 An administrator can bind verified Jira account IDs to Telegram users via
 `jira-assigner:<Telegram ID>`. The existing `jira-owner-account:<owner Telegram ID>`
 binding also participates. With bindings configured, automatic private reports

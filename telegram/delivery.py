@@ -93,7 +93,9 @@ def deliver_one(db, api):
         if isinstance(result, dict) and type(result.get('message_id')) is int:
             message_id = result['message_id']
     except TelegramError as error:
-        if error.code != 403 and not (reply_to and error.code == 400):
+        # A failed direct question must not block its public fallback in the outbox.
+        question = event and event.startswith('assignment:') and ':ask-' in event
+        if not question and error.code != 403 and not (reply_to and error.code == 400):
             raise
         # One recipient blocking the bot must not stop everyone else's gateway.
         result = None
