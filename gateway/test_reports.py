@@ -83,20 +83,22 @@ class ReportsTest(unittest.TestCase):
             put(self.db,'jira-assignment:'+self.item['id'],'1:account')
             reports.milestone(self.db,self.item,'Нашёл причину.','Какой сервер?', 'private note')
             subscriptions.flush_group(self.db,time.time())
-        self.assertEqual(len(self.send()),2)
-        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],-111)
-        self.assertIn('Нашёл причину.',self.send()[-1])
-        self.assertNotIn('private note',self.send()[-1])
+        self.assertEqual(len(self.send()),1)
+        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],10)
+        self.assertIn('Какой сервер?',self.send()[-1])
         with self.db:
             reports.received(self.db,10,{'chat':{'id':10},'reply_to_message':{'message_id':17},'text':'EN'})
             subscriptions.flush_group(self.db,time.time()+1000)
-        self.assertEqual(len(self.send()),2)
-        with self.db:
             reports.milestone(self.db,self.item,'Проверил исправление.',None,'private')
             subscriptions.flush_group(self.db,time.time()+1100)
-        self.assertIn('Проверил исправление.',self.send()[-1])
+        self.assertEqual(len(self.send()),1)
         queue.finish(self.db,self.item,'completed','Private result')
-        self.assertEqual(len(self.send()),3)
+        with self.db:
+            subscriptions.flush_group(self.db,time.time()+1200)
+        self.assertEqual(len(self.send()),2)
+        self.assertEqual(self.api.call.call_args.kwargs['chat_id'],-111)
+        self.assertIn('Проверил исправление.',self.send()[-1])
+        self.assertNotIn('private',self.send()[-1].lower())
 
     def test_private_failure_falls_back_without_private_context(self):
         from gateway import subscriptions
@@ -121,7 +123,7 @@ class ReportsTest(unittest.TestCase):
             put(self.db, 'jira-owner-account:10', 'me')
         reports.route(self.db, jira, self.issue, self.item)
         with self.db:
-            reports.progress(self.db,work.get(self.db,'AOF-123'),'unknown')
+            reports.note(self.db,work.get(self.db,'AOF-123'),'progress','unknown')
         self.assertEqual(self.send(), [])
         reports.route(self.db, jira, self.issue, self.item)
         queue.finish(self.db,self.item,'blocked','owner result')
@@ -134,21 +136,37 @@ class ReportsTest(unittest.TestCase):
         self.assertIn('PR не открыт',self.send()[0])
         self.assertEqual(self.api.call.call_args.kwargs['chat_id'],10)
 
-    def test_deduplicate_progress_and_deliver_failure(self):
+    def test_subscription_sends_only_new_outcomes(self):
+        from gateway import subscriptions
+        import time
+        now = time.time()
+        with self.db:
+            subscriptions.watch(self.db,10,10,'jira',minutes=5)
+            subscriptions.flush(self.db,now+310)
+            self.db.execute("UPDATE work_items SET checkpoint='Checking' WHERE id=?", (self.item['id'],))
+            subscriptions.flush(self.db,now+620)
+        self.assertEqual(self.send(),[])
+        with self.db:
+            self.db.execute("UPDATE work_items SET state='completed' WHERE id=?", (self.item['id'],))
+            subscriptions.flush(self.db,now+930)
+            subscriptions.flush(self.db,now+1240)
+        self.assertEqual(self.send(),['AOF-123: completed'])
+
+    def test_suppress_progress_and_deliver_failure(self):
         current = work.get(self.db,'AOF-123')
         with self.db:
-            reports.progress(self.db,current,'Проверяю журнал')
-            reports.progress(self.db,current,'Проверяю снова')
-        self.assertEqual(len(self.send()),1)
+            reports.note(self.db,current,'progress','Проверяю журнал')
+            reports.note(self.db,current,'progress','Проверяю снова')
+        self.assertEqual(self.send(),[])
         queue.finish(self.db,self.item,'blocked','Проверка\nLimitations\nНет доступа. token=private')
         messages=self.send()
-        self.assertEqual(len(messages),2)
+        self.assertEqual(len(messages),1)
         self.assertIn('Нет доступа',messages[-1])
         self.assertNotIn('private',messages[-1])
 
     def test_skip_obsolete_progress_and_withdrawn_work(self):
         with self.db:
-            reports.progress(self.db,work.get(self.db,'AOF-123'),'Долго')
+            reports.note(self.db,work.get(self.db,'AOF-123'),'progress','Долго')
         queue.finish(self.db,self.item,'failed','Ошибка')
         self.assertEqual(len(self.send()),1)
         self.assertIn('Ошибка',self.send()[0])

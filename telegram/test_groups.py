@@ -120,9 +120,6 @@ class AddressedGroupTests(unittest.TestCase):
             self.db.execute("UPDATE work_items SET assigned=1,state='running' WHERE id=?", (item['id'],))
             subscriptions.flush(self.db, 100)
             subscriptions.flush(self.db, 131)
-        self.assertTrue(deliver_one(self.db, api))
-        self.assertEqual(api.call.call_args.kwargs['chat_id'], -100)
-        self.assertEqual(api.call.call_args.kwargs['text'], 'AOF-123 — в работе')
         self.assertFalse(deliver_one(self.db, api))
         with self.db:
             self.db.execute("UPDATE work_items SET state='ready_for_review' WHERE id=?", (item['id'],))
@@ -163,6 +160,8 @@ class AddressedGroupTests(unittest.TestCase):
         refresh_typing(self.db, api, deadlines, now=13)
         self.assertEqual(api.call.call_args.kwargs['chat_id'], -100)
         interim_reply(self.db, tasks.task(self.db, uid), 'Проверяю')
+        self.assertFalse(deliver_one(self.db, api))
+        interim_reply(self.db, tasks.task(self.db, uid), '[[STATUS]] Проверяю')
         deliver_one(self.db, api)
         self.assertEqual(api.call.call_args.kwargs['reply_parameters']['message_id'], uid+100)
         self.assertEqual(api.call.call_args.kwargs['text'], 'Проверяю')

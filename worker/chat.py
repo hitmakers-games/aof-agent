@@ -28,7 +28,8 @@ Do not create a background task unless the user explicitly wants background/queu
 Keep the user's objective across follow-ups. A correction, status question, 'do it', or permission
 is part of the ongoing request; it does not create another task. New messages can reach this turn
 while you work. Apply them to the current work; distinguish a separate request when appropriate.
-If the user asks for status while you work, answer briefly in commentary and continue the work.
+Only for an explicit status question during work, prefix the brief commentary reply with [[STATUS]].
+Other commentary stays internal. Return a final result or a specific blocking question when you cannot proceed.
 Admins can inspect and edit every persistent workspace, recover earlier task edits, commit, push,
 and self-deploy. Git tools authenticate without exposing credentials. Use task=reference to work
 on an existing task checkout when needed. Inspect actual files and Git state before declaring
@@ -208,7 +209,10 @@ def mark_responding(db, request_id):
 
 
 def interim_reply(db, item, text):
-    if not text.strip() or text.strip().startswith(('[[', '{')):
+    if not text.strip().startswith('[[STATUS]]'):
+        return
+    text = text.strip().removeprefix('[[STATUS]]').strip()
+    if not text or text.startswith(('[[', '{')):
         return
     event = None
     if (item['chat_id'] or 0) < 0:

@@ -175,8 +175,8 @@ def run(command, environment, root, model, effort, prompt, timeout=3600,
             elif method == 'item/completed':
                 item = params.get('item', {})
                 if item.get('type') == 'agentMessage':
-                    if item.get('phase') == 'commentary' and interim:
-                        if now >= next_interim and item.get('text'):
+                    if item.get('phase') == 'commentary':
+                        if interim and now >= next_interim and item.get('text'):
                             interim(item['text'])
                             next_interim = now + 45
                     else:

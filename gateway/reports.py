@@ -64,6 +64,8 @@ def recipient(db, item):
 
 
 def note(db, item, kind, text):
+    if kind != 'result' and not kind.startswith('ask-'):
+        return
     if not jira_intake.automatic(item) or not item['assigned'] or item.get('deleted_at'):
         return
     if setting(db, 'jira-report-group') and not kind.startswith('ask-'):
@@ -80,11 +82,6 @@ def excerpt(value, limit):
     text = ' '.join(redact(value).split())
     text = re.sub(r'https?://\S+', '', text)
     return text if len(text)<=limit else text[:limit-1].rsplit(' ',1)[0]+'…'
-
-
-def progress(db, item, description):
-    if item['state']=='running' and not item['cancel_requested']:
-        note(db, item, 'progress', excerpt(description, 320))
 
 
 def outcome(db, item, urls=()):
@@ -126,7 +123,7 @@ def current(db, event, actor):
         return data.get('kind')==kind and not data.get('answered') and time.time()<data['due']
     if setting(db,'jira-report-group'):
         return False
-    return item['state']=='running' if kind=='progress' else item['state'] in work.TERMINAL
+    return kind=='result' and item['state'] in work.TERMINAL
 
 
 def recording(db, event):

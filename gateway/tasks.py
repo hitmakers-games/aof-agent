@@ -45,10 +45,6 @@ def enqueue(db, update_id, text, kind="message", target=None, component="backend
         now = time.time()
         last = float(setting(db, f'chat-recent:{chat_id or actor}:{actor}', '0'))
         put(db,'chat-ready:'+str(update_id),now + (0.35 if last and now-last<300 else 0.5))
-    worker_online = time.time() - float(setting(db, "engine_heartbeat", "0")) < 180
-    if kind != "message":
-        queue_report(db, f"Received #{update_id}: {kind}" + (f" on {target}" if target else "") +
-                     f". Use /status {update_id} or /cancel {update_id} in private chat.", chat_id or actor,authorized_by=actor)
 
 
 def selection(worker):
@@ -86,8 +82,6 @@ def claim(db, worker):
                 db.execute("UPDATE inbox SET status='cancelled',cancel_requested=1 WHERE update_id=?", (row[0],))
                 db.commit()
                 return None
-            if item["kind"] != "message":
-                queue_report(db, f"Started #{row[0]}: {item['checkpoint']}.", item['chat_id'],authorized_by=item['requested_by'])
         db.commit()
     except BaseException:
         db.rollback()

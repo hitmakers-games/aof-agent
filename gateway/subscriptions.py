@@ -20,7 +20,7 @@ def watch(db, actor, chat, topic, enabled=True, minutes=0, events='changes'):
         raise ValueError('Reports can repeat every 5 to 1440 minutes, or on changes only.')
     key=f'subscription:{actor}:{chat}:{topic}'
     put(db,key,json.dumps({'actor':actor,'chat':chat,'topic':topic,'enabled':bool(enabled),
-        'minutes':minutes,'events':events,'next':time.time()+max(30,minutes*60),'previous':None}))
+        'minutes':minutes,'events':events,'since':time.time(),'next':time.time()+max(30,minutes*60),'previous':None}))
     return {'topic':topic,'enabled':bool(enabled),'minutes':minutes}
 
 
@@ -35,19 +35,34 @@ def flush(db, now=None):
             continue
         topic=entry['topic']
         items=[]
+        previous=json.loads(entry['previous'] or '[]')
+        changed=[]
         for (uid,) in db.execute('SELECT id FROM work_items ORDER BY updated_at DESC LIMIT 100'):
             item=work.get(db,uid)
             if not work.visible(db,entry['actor'],item):continue
             if topic=='mine' and item['requester_id']!=entry['actor']:continue
             if topic=='jira' and item['source']!='jira':continue
             if topic not in {'all','mine','jira'} and uid!=topic:continue
-            if entry.get('events')=='finished' and item['state'] not in work.TERMINAL:continue
-            items.append((item['issue_key'],item['state'],item['checkpoint']))
+            if item['state'] not in work.TERMINAL | {'awaiting_decision','awaiting_approval'}:
+                continue
+            if entry.get('events')=='finished' and item['state'] not in work.TERMINAL:
+                continue
+            label=item['issue_key'] or uid
+            state=item['state']
+            snapshot=[label,state,item['attempt']]
+            items.append(snapshot)
+            if snapshot in previous:
+                continue
+            # Earlier versions saved checkpoint text instead of the attempt.
+            if any(p[:2]==[label,state] and isinstance(p[2],str) for p in previous):
+                continue
+            if entry['previous'] is None and topic in {'all','mine','jira'} and item['updated_at']<entry.get('since',now):
+                continue
+            changed.append((label,state))
         rendered=json.dumps(items,ensure_ascii=False)
-        active=any(state not in work.TERMINAL for _,state,_ in items)
-        if items and (rendered!=entry['previous'] or (entry['minutes'] and active)):
+        if changed:
             lines=destinations.setdefault((entry['actor'],entry['chat']),set())
-            lines.update(f'{key}: {state}'+(f' — {progress}' if progress and progress!=state else '') for key,state,progress in items[:15])
+            lines.update(f'{key}: {state}' for key,state in changed)
         entry.update(previous=rendered,next=now+max(30,entry['minutes']*60))
         put(db,key,json.dumps(entry))
     for (actor,chat),lines in destinations.items():
@@ -55,10 +70,10 @@ def flush(db, now=None):
 
 
 GROUP_STATES = {
-    'queued': 'в очереди', 'running': 'в работе', 'ready_for_review': 'готово к ревью',
+    'running': 'нужен ответ', 'ready_for_review': 'готово к ревью',
     'completed': 'выполнено', 'failed': 'ошибка при выполнении', 'blocked': 'работа заблокирована',
     'interrupted': 'работа прервалась', 'awaiting_decision': 'жду решения владельца',
-    'awaiting_approval': 'жду подтверждения', 'held': 'на паузе', 'declined': 'отклонено',
+    'awaiting_approval': 'жду подтверждения', 'declined': 'отклонено',
     'cancelled': 'отменено',
 }
 
@@ -91,8 +106,7 @@ def group_text(item, db=None, now=None):
         if title:
             lines.insert(0, item['issue_key']+' · '+title)
             lines[1] = {
-                'queued':'В очереди. Возьму по порядку.',
-                'running':'В работе. Проверяю задачу.',
+                'running':'Нужен ответ для продолжения.',
                 'ready_for_review':'Готово к ревью. Нужна проверка изменений.',
                 'blocked':'Работа остановлена.',
                 'failed':'Ошибка при выполнении. Задача осталась незавершённой.',
@@ -101,12 +115,13 @@ def group_text(item, db=None, now=None):
     question = ''
     if db is not None and item['state'] in {'running','blocked','failed','ready_for_review','completed'}:
         from gateway import reports
-        progress = json.loads(setting(db,'jira-progress:'+item['id'],'[]'))
-        if progress and progress[0]==item['attempt'] and public_text(progress[1]):
-            if item['state']=='running' and len(lines)>1:
-                lines.pop()
-            lines.append(progress[1])
         question = reports.unanswered(db,item,time.time() if now is None else now)
+        if item['state'] != 'running':
+            progress = json.loads(setting(db,'jira-progress:'+item['id'],'[]'))
+            if progress and progress[0]==item['attempt'] and public_text(progress[1]):
+                lines.append(progress[1])
+    if item['state']=='running' and not question:
+        return None
     if db is not None and (question or item['state'] in {'blocked','awaiting_decision'}):
         from gateway import reports
         actor = reports.recipient(db, item)

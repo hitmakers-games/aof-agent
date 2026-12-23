@@ -19,7 +19,11 @@ class RespondingTests(unittest.TestCase):
                 client.request.side_effect=[{}, {'thread':{'id':'thread'}}, {'turn':{'id':'turn'}}]
                 responding=Mock()
                 with patch.object(app_server,'Client',return_value=client):
-                    self.assertEqual(app_server.run([],{},'.','model','medium','hello',responding=responding),text)
+                    if phase=='commentary':
+                        with self.assertRaisesRegex(app_server.TaskError, 'no final reply'):
+                            app_server.run([],{},'.','model','medium','hello',responding=responding)
+                    else:
+                        self.assertEqual(app_server.run([],{},'.','model','medium','hello',responding=responding),text)
                 self.assertEqual(responding.call_count,int(phase=='commentary'))
 
     def test_incomplete_qa_continues_in_same_thread_before_returning(self):

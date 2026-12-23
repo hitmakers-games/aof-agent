@@ -21,9 +21,8 @@ dedicated tool set. The shell runs offline. Authenticated tools can fetch
 application repositories, knowledge and issue media. The AOF coding chart enables gameRunner with a dedicated aof-previews pod.
 For ordinary assignments the worker moves a backlog item to In Progress and
 requests MR/Review only after confirming the PR. Release fixes keep their
-target status. PRs never merge or deploy the game. One useful progress update
-can go privately to the owner. Every final result, including a blocker, goes
-to the owner without a subscription. Verified builds include a WebM recording
+target status. PRs never merge or deploy the game. Telegram sends results and blocking questions.
+Verified builds include a WebM recording
 when it fits the Telegram upload limit.
 
 ### Requests from another agent
@@ -202,15 +201,16 @@ per chat and sender and records the last failure type and ID in peer-error.
 Remove the setting to disable replies. Delivery rechecks the group, bot,
 original message and admin. Telegram controls which messages reach the gateway.
 Accepted requests show typing in their own chat while queued or running.
-Progress replies in groups target the original message and check the same
-permissions as final replies.
+Routine commentary and queue transitions stay internal. A direct status
+question can receive a targeted reply during work. Task subscriptions report
+new outcomes and required decisions only, without periodic reminders.
 The owner can opt one approved group into Jira status changes. The persistent
 `jira-report-group` setting holds actor, chat, next poll time and previous
 assignment states by ID and attempt. Seed it with the current states to skip
 old reports. Clear it to unsubscribe. Delivery rechecks the owner, group,
 assignment and status. Group updates include issue keys, short filtered Jira summaries, statuses,
 review PR links and a short next step. Raw results are never forwarded. Private reports and recordings stay private.
-With a group subscription, the group is the default channel for milestones
+With a group subscription, the group is the default channel for blocking questions
 and outcomes. Explicit private subscriptions remain independent. The latest
 filtered public_update is saved under `jira-progress:<work ID>`. A separate
 `jira-question:<work ID>` stores a public-safe assigner question, recipient,

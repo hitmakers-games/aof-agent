@@ -25,7 +25,7 @@ def tools(catalog, maintenance=False):
             if name == 'git':
                 fields = {'action':fields['action'], 'repository':{'type':'string','enum':sorted(APPLICATION_REPOS)}}
             elif name == 'work':
-                fields = {'action':fields['action'], 'description':fields['description'], 'notify':{'type':'boolean'},
+                fields = {'action':fields['action'], 'description':fields['description'],
                           'public_update':{'type':'string','maxLength':320},
                           'assigner_question':{'type':'string','maxLength':320}}
             else:
@@ -34,7 +34,7 @@ def tools(catalog, maintenance=False):
         result.append(dict(tool, inputSchema=schema, description={
             'git':'Check out an application on this Jira branch or inspect its working tree.',
             'memory':'Read shared guidance by repository and path.',
-            'work':'Record a milestone in description and public_update (short Russian team update). Optional assigner_question must be safe to repeat in the group.',
+            'work':'Save internal progress in description. Use public_update only for a safe final summary and assigner_question only for a blocking question safe to repeat in the group.',
             'inspect_media':'Open a screenshot or video attached to this issue by attachment_id.',
             'capabilities':'Show the tools available for this assignment.'}[name]))
     if not maintenance and preview.enabled():
@@ -80,8 +80,6 @@ def call(session, name, args):
                        (clean(args['description'])[:500], item['id'], item['attempt']))
             from gateway import reports
             reports.milestone(db,item,args.get('public_update'),args.get('assigner_question'),args['description'])
-            if args.get('notify') is True:
-                reports.progress(db,item,args['description'])
         return {'status':'progress saved'}
     repository = args.get('repository')
     if repository not in APPLICATION_REPOS or set(args) - {'action','repository'}:

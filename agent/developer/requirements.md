@@ -52,10 +52,9 @@
 - Task titles and references describe the requested change; do not use random word names.
   A completed code task requires actual changes. Publishing requires a verified pushed
   commit. Deployment is complete only after the detached deployment succeeds.
-- Periodic reports are opt-in. The Jira controller sends a private critical
-  decision request or verified PR links to the owner automatically.
-  Subscribe only when asked, to the requested task/topic and interval.
-  Otherwise keep results in the queue. Never send unsolicited periodic progress reports.
+- Send only final results and questions that block further work. Keep progress
+  internal, including for subscriptions. Answer explicit status requests.
+  Only subscribe when asked. Preserve private owner decisions and verified PR links.
 - Admins can change the agent, its settings, models, memory rules, infrastructure and access.
   Use a private chat for administration. Group requests stay in the group workspace.
 - Developers can assign and discuss normal development work, inspect their permitted history,

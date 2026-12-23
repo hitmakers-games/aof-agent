@@ -46,7 +46,8 @@ def flush(db, now=None):
             published, previous, version = current
             entries = db.execute('SELECT work_id,revision FROM notice_items WHERE batch_id=? ORDER BY work_id', (batch_id,)).fetchall()
             items = [work.get(db, uid) for uid, _ in entries]
-            items = [item for item in items if work.visible(db, actor, item)]
+            items = [item for item in items if work.visible(db, actor, item)
+                     and item['state'] in work.TERMINAL | {'awaiting_approval','awaiting_decision'}]
             if not items or not access.allowed(db, actor, 'operator') or setting(db,f'watch:{actor}','off')!='on':
                 db.execute('UPDATE notice_batches SET published=1 WHERE id=?', (batch_id,))
                 continue
@@ -56,8 +57,6 @@ def flush(db, now=None):
             text += '\n'.join(f"{i['issue_key'] or i['id']}: {i['title'][:90]}" for i in items[:10])
             if len(items)>10:
                 text += f'\nAnd {len(items)-10} more. Use /work.'
-            if states.get('queued'):
-                text += '\nQueued work is waiting for the coding worker.'
             text = text[:1500]
             if text == previous:
                 db.execute('UPDATE notice_batches SET rendered_at=? WHERE id=?',(now,batch_id))
