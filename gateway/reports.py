@@ -2,12 +2,56 @@
 import re
 from gateway import jira_intake, work
 from gateway.redaction import redact
-from telegram.storage import queue_report, setting
+from telegram.storage import put, queue_report, setting
+
+
+def assigned_by(jira, issue):
+    """Jira returns changes oldest first. Creation may be the only assignment."""
+    account = jira.config['accountId']
+    if (issue['fields'].get('assignee') or {}).get('accountId') != account:
+        return None
+    author = (issue['fields'].get('creator') or {}).get('accountId')
+    start = 0
+    while True:
+        page = jira.request(f"/issue/{issue['key']}/changelog?startAt={start}&maxResults=50")
+        if page['startAt'] != start:
+            return None
+        for change in page['values']:
+            for field in change['items']:
+                if (field.get('fieldId') or field.get('field')) == 'assignee':
+                    author = ((change.get('author') or {}).get('accountId')
+                              if field.get('to') == account else None)
+        if page['isLast']:
+            return author
+        if not page['values']:
+            return None
+        start += len(page['values'])
+
+
+def route(db, jira, issue, item):
+    owner = setting(db, 'owner')
+    account = setting(db, f'jira-owner-account:{owner}')
+    if not account:
+        return
+    try:
+        private = assigned_by(jira, issue) == account
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # A failed history lookup must not stop work or send a private report.
+        private = False
+    with db:
+        put(db, 'jira-private:'+item['id'], f"{owner}:{item['attempt']}" if private else '')
+
+
+def private_allowed(db, item, owner):
+    return (not setting(db, f'jira-owner-account:{owner}') or
+            setting(db, 'jira-private:'+item['id']) == f"{owner}:{item['attempt']}")
 
 
 def note(db, item, kind, text):
     owner = setting(db, 'owner')
     if not owner or not jira_intake.automatic(item) or not item['assigned'] or item.get('deleted_at'):
+        return
+    if not private_allowed(db, item, owner):
         return
     key = f"assignment:{item['id']}:{item['attempt']}:{kind}"
     queue_report(db, item['issue_key']+' · '+text, int(owner), required_role='admin', event_key=key)
@@ -55,7 +99,7 @@ def current(db, event, actor):
     _,uid,attempt,kind,_ = event.split(':')
     item = work.get(db,uid)
     return (str(actor)==setting(db,'owner') and item and item['assigned'] and not item['deleted_at']
-            and item['attempt']==int(attempt) and jira_intake.automatic(item)
+            and private_allowed(db, item, actor) and item['attempt']==int(attempt) and jira_intake.automatic(item)
             and item['revision']==item['approved_revision']
             and (item['state']=='running' if kind=='progress' else item['state'] in work.TERMINAL))
 

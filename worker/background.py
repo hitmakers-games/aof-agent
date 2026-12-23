@@ -13,7 +13,7 @@ from developer.session import workspace
 from developer import delivery as handoff, maintenance, game_runner
 from repositories.github_app import AccessError
 from developer.jira import Jira
-from gateway import agent_memory, decisions, delegation, jira_intake, recall, work
+from gateway import agent_memory, decisions, delegation, jira_intake, recall, reports, work
 from gateway.agent_memory import context
 from gateway.redaction import redact
 from telegram.storage import connect, put, setting
@@ -42,6 +42,7 @@ def assignment_context(db, item):
     issue = jira_intake.current_issue(db, jira, item)
     if not issue:
         return None
+    reports.route(db, jira, issue, item)
     fields = issue['fields']
     route = delegation.request(jira, fields)
     target = 'master' if route else handoff.target(fields)

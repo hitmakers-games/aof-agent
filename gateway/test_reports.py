@@ -26,6 +26,35 @@ class ReportsTest(unittest.TestCase):
             pass
         return [call.kwargs['text'] for call in self.api.call.call_args_list]
 
+    def test_private_reports_follow_last_assignment_and_keep_group_status(self):
+        from gateway import subscriptions
+        jira = Mock(config={'accountId':'bot'})
+        def page(offset, author, last):
+            return {'startAt':offset, 'isLast':last, 'values':[{'author':{'accountId':author},
+                    'items':[{'fieldId':'assignee','to':'bot'}]}]}
+        jira.request.side_effect = [page(0,'me',False), page(1,'other',True)]
+        with self.db:
+            put(self.db, 'jira-owner-account:10', 'me')
+        reports.route(self.db, jira, self.issue, self.item)
+        queue.finish(self.db,self.item,'failed','private details')
+        self.assertEqual(self.send(), [])
+        self.assertEqual(subscriptions.group_text(work.get(self.db,'AOF-123')), 'AOF-123 — ошибка при выполнении')
+
+    def test_owner_assignment_and_unavailable_history(self):
+        jira = Mock(config={'accountId':'bot'})
+        self.issue['fields']['creator'] = {'accountId':'other'}
+        jira.request.side_effect = [OSError(), {'startAt':0,'isLast':True,'values':[
+            {'author':{'accountId':'me'},'items':[{'fieldId':'assignee','to':'bot'}]}]}]
+        with self.db:
+            put(self.db, 'jira-owner-account:10', 'me')
+        reports.route(self.db, jira, self.issue, self.item)
+        with self.db:
+            reports.progress(self.db,work.get(self.db,'AOF-123'),'unknown')
+        self.assertEqual(self.send(), [])
+        reports.route(self.db, jira, self.issue, self.item)
+        queue.finish(self.db,self.item,'blocked','owner result')
+        self.assertIn('owner result', self.send()[0])
+
     def test_quiet_until_completion_with_watch_off(self):
         self.assertEqual(self.send(),[])
         queue.finish(self.db,self.item,'ready_for_review','Локальная правка')
